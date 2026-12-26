@@ -1,0 +1,5 @@
+{
+  "name": "@meridian/tests",
+  "private": true,
+  "type": "module"
+}

@@ -1,0 +1,5 @@
+{
+  "name": "@meridian/prisma-db",
+  "private": true,
+  "type": "module"
+}

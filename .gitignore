@@ -1,0 +1,31 @@
+# Dependencies and generated output
+node_modules/
+.turbo/
+.next/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Local documentation and agent workspaces
+*.[mM][dD]
+*.[mM][dD][xX]
+!/README.md
+docs/
+plans/
+.codex/
+.claude/
+.cursor/
+.agents/
+.agent/
+.cursorrules
+.cursorignore
+.vscode/
+.idea/
