@@ -2,25 +2,47 @@
 
 Meridian is a perpetual futures exchange in development. The initial design uses a single engine to match orders across multiple markets and manage shared account collateral. Orders and mark price updates will enter the same ordered command stream.
 
-**Current status — Phase 1, workspace foundation.** The Bun and Turborepo workspace is ready for development. Each application has a small entry point that prints a startup message. No HTTP server, trading interface, or exchange logic runs yet.
+**Current status — Phase 2, local infrastructure.** One command starts PostgreSQL with TimescaleDB and Redis, applies migrations, and verifies connectivity. Application entry points still print startup messages. The trading engine and HTTP API are pending.
 
 ## Quick start
 
-Use Bun 1.3.14 and Node.js 22.12 or newer. Bun manages dependencies and runs the application entry points. Node.js runs development tools such as ESLint and Vitest.
+Use Bun 1.3.14, Node.js 22.12+ (22 LTS), and Docker with Compose v2.17 or newer. Bun manages dependencies and runs the application entry points. Node.js runs development tools such as ESLint and Vitest.
 
 From the repository root, run
 
 ```sh
 bun install --frozen-lockfile
 bun run check
-bun run start
+bun run infra:up
 ```
 
-The checks run formatting validation, linting, strict type checking, tests, and builds. The start command builds the eight applications, prints one message per application, and exits. No credentials, database, or Redis instance are required.
+The first startup downloads the images and creates two named volumes. Compose waits for both services to pass their health checks. Prisma then applies pending migrations, and a Bun script checks the TimescaleDB extension and sends Redis a PING.
+
+## Local infrastructure
+
+| Service                        | Host address      | Compose address |
+| ------------------------------ | ----------------- | --------------- |
+| PostgreSQL 16 with TimescaleDB | `127.0.0.1:55433` | `postgres:5432` |
+| Redis 7                        | `127.0.0.1:56380` | `redis:6379`    |
+
+Only the loopback interface exposes these ports. Containers on the Compose network use the service names. The local PostgreSQL user and database are both `meridian`. Redis runs without authentication. Keep these settings on a trusted development machine.
+
+| Command                                 | Purpose                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `bun run infra:up`                      | Start services, migrate PostgreSQL and check both connections |
+| `bun run infra:status`                  | Show containers, published ports and health                   |
+| `bun run infra:check`                   | Check connectivity from the host                              |
+| `bun run db:migrate`                    | Apply committed migrations to the running local database      |
+| `bun run infra:down`                    | Remove containers and the network while keeping data volumes  |
+| `docker compose logs -f postgres redis` | Follow service logs                                           |
+
+PostgreSQL data and Redis append-only files survive container recreation. Redis syncs the append-only file to disk every second, so a sudden host failure can lose recent writes. It uses `noeviction` to prevent memory pressure from evicting keys.
+
+To change a host port or set a local database password, copy `.env.example` to `.env` in the repository root and edit it before first startup. PostgreSQL initializes the password only when the data volume is empty. Editing the file later does not rotate an existing password.
 
 ## Development
 
-Run all applications in watch mode with `bun run dev`. To work on just the engine, run
+The application scaffolds and workspace checks run independently of Docker. Run all applications in watch mode with `bun run dev`. To work on just the engine, run
 
 ```sh
 bun run dev --filter=@meridian/engine
@@ -30,6 +52,7 @@ Edit `apps/engine/src/index.ts` to see Bun restart the entry point. Press Ctrl+C
 
 | Command                | Purpose                                                           |
 | ---------------------- | ----------------------------------------------------------------- |
+| `bun run start`        | Build and run each entry point once                               |
 | `bun run build`        | Bundle application entry points into each app's `dist/` directory |
 | `bun run typecheck`    | Check TypeScript across the workspace without emitting files      |
 | `bun run lint`         | Run ESLint with zero warnings allowed                             |
@@ -54,8 +77,4 @@ The directories below reserve boundaries for the exchange as it grows.
 | `apps/market-maker` | Simulated liquidity for development                      |
 | `apps/tests`        | Workspace checks and integration tests                   |
 
-Shared tooling lives in `packages/typescript-config` and `packages/eslint-config`. The other packages reserve names for database and Redis access, shared types, financial math, configuration, and logging.
-
-## Local configuration
-
-Environment overrides are optional. See `.env.example` for supported settings. Keep credentials in local environment files. Commit dependency changes together with `bun.lock`.
+Shared tooling lives in `packages/typescript-config` and `packages/eslint-config`. The Prisma schema and versioned SQL migrations live in `packages/prisma-db/prisma`. Commit dependency changes together with `bun.lock`.
