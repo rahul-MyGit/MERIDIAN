@@ -1,0 +1,5 @@
+{
+  "name": "@meridian/logger",
+  "private": true,
+  "type": "module"
+}

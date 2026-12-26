@@ -1,0 +1,5 @@
+{
+  "name": "@meridian/redis",
+  "private": true,
+  "type": "module"
+}
