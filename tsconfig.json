@@ -1,6 +1,6 @@
 {
   "extends": "@meridian/typescript-config/base.json",
   "compilerOptions": { "types": ["bun"] },
-  "include": ["apps/**/*.ts", "packages/**/*.ts", "vitest.config.ts"],
+  "include": ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts", "vitest.config.ts"],
   "exclude": ["**/dist", "**/node_modules"]
 }
