@@ -1,5 +1,11 @@
 {
   "name": "@meridian/tests",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@meridian/types": "workspace:*",
+    "@meridian/shared-types": "workspace:*",
+    "@meridian/logger": "workspace:*",
+    "@meridian/config": "workspace:*"
+  }
 }
