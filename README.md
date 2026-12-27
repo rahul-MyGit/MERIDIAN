@@ -2,7 +2,7 @@
 
 Meridian is a perpetual futures exchange in development. The initial design uses a single engine to match orders across multiple markets and manage shared account collateral. Orders and mark price updates will enter the same ordered command stream.
 
-**Current status — Phase 2, local infrastructure.** One command starts PostgreSQL with TimescaleDB and Redis, applies migrations, and verifies connectivity. Application entry points still print startup messages. The trading engine and HTTP API are pending.
+**Current status — Phase 3, shared contracts.** The workspace validates trading messages with Zod. The engine entry point loads its configuration and emits a structured startup log. The contracts define the messages future services will exchange. Order execution and network endpoints are still pending.
 
 ## Quick start
 
@@ -60,6 +60,37 @@ Edit `apps/engine/src/index.ts` to see Bun restart the entry point. Press Ctrl+C
 | `bun run format:check` | Check formatting without writing changes                          |
 | `bun run test`         | Run Vitest once                                                   |
 | `bun run check`        | Run all checks and build the applications                         |
+
+## Shared contracts
+
+| Package                  | Responsibility                                                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `@meridian/types`        | Trading schemas and inferred types for markets, orders, fills, positions, accounts, and reservations            |
+| `@meridian/shared-types` | Engine commands and events, API payloads, WebSocket subscriptions and updates, error codes, and UUID generation |
+| `@meridian/config`       | Validate `NODE_ENV` and `LOG_LEVEL` at startup                                                                  |
+| `@meridian/logger`       | Write structured JSON logs with service names and optional correlation IDs                                      |
+
+A client can validate a limit order before sending it.
+
+```ts
+import { createId, createOrderRequest } from '@meridian/shared-types';
+
+const order = createOrderRequest.parse({
+  clientOrderId: createId(),
+  marketId: 'BTCUSD',
+  type: 'limit',
+  side: 'buy',
+  quantity: '0.01',
+  price: '62500.50',
+  leverage: 2,
+});
+```
+
+Prices, quantities, and balances travel as decimal strings to preserve precision. Market orders take a `slippageBps` bound in place of `price`. Account identity belongs to the authenticated session. Order requests and private subscriptions reject client-supplied account IDs.
+
+Engine commands, events, and WebSocket updates use schema version `1`. Times are Unix milliseconds. Keep the same `clientOrderId` when retrying a submission. A command has its own `commandId`, and each resulting event has a distinct `eventId`. Use `correlationId` to trace the request across services.
+
+Run `bun run test apps/tests/contracts.test.ts` to check the message examples and rejection cases. Set `LOG_LEVEL` to `debug`, `info` (default), `warn`, or `error` to filter the engine log.
 
 ## Workspace layout
 
