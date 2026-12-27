@@ -1,5 +1,11 @@
 {
   "name": "@meridian/prisma-db",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "prisma": "7.8.0"
+  },
+  "scripts": {
+    "migrate": "prisma migrate deploy"
+  }
 }
