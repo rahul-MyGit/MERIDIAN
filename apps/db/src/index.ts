@@ -1,1 +1,1 @@
-console.info('Meridian db workspace ready.');
+console.info("Meridian db workspace ready.");

@@ -1,1 +1,1 @@
-console.info('Meridian market-maker workspace ready.');
+console.info("Meridian market-maker workspace ready.");

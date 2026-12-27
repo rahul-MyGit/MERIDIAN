@@ -1,8 +1,8 @@
-import js from '@eslint/js';
-import tseslint from 'typescript-eslint';
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
 
 export default [
-  { ignores: ['**/dist/**', '**/coverage/**', '**/.next/**', '**/.turbo/**'] },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
+    { ignores: ["**/dist/**", "**/coverage/**", "**/.next/**", "**/.turbo/**"] },
+    js.configs.recommended,
+    ...tseslint.configs.recommended,
 ];

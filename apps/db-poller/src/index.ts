@@ -1,1 +1,1 @@
-console.info('Meridian db-poller workspace ready.');
+console.info("Meridian db-poller workspace ready.");

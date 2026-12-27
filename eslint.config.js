@@ -1,1 +1,1 @@
-export { default } from '@meridian/eslint-config';
+export { default } from "@meridian/eslint-config";
