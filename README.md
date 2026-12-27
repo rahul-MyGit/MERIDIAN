@@ -38,7 +38,7 @@ Only the loopback interface exposes these ports. Containers on the Compose netwo
 
 PostgreSQL data and Redis append-only files survive container recreation. Redis syncs the append-only file to disk every second, so a sudden host failure can lose recent writes. It uses `noeviction` to prevent memory pressure from evicting keys.
 
-To change a host port or set a local database password, copy `.env.example` to `.env` in the repository root and edit it before first startup. PostgreSQL initializes the password only when the data volume is empty. Editing the file later does not rotate an existing password.
+Local port overrides must be decimal integers from 1 through 65535. To change a host port or set a local database password, copy `.env.example` to `.env` in the repository root and edit it before first startup. PostgreSQL initializes the password only when the data volume is empty. Editing the file later does not rotate an existing password.
 
 ## Development
 
@@ -67,7 +67,7 @@ Edit `apps/engine/src/index.ts` to see Bun restart the entry point. Press Ctrl+C
 | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | `@meridian/types`        | Trading schemas and inferred types for markets, orders, fills, positions, accounts, and reservations            |
 | `@meridian/shared-types` | Engine commands and events, API payloads, WebSocket subscriptions and updates, error codes, and UUID generation |
-| `@meridian/config`       | Validate `NODE_ENV` and `LOG_LEVEL` at startup                                                                  |
+| `@meridian/config`       | Validate runtime settings and local database and Redis configuration                                            |
 | `@meridian/logger`       | Write structured JSON logs with service names and optional correlation IDs                                      |
 
 A client can validate a limit order before sending it.

@@ -27,7 +27,9 @@
     "db:migrate": "bun run --cwd packages/prisma-db migrate"
   },
   "devDependencies": {
+    "@meridian/config": "workspace:*",
     "@meridian/eslint-config": "workspace:*",
+    "@meridian/prisma-db": "workspace:*",
     "@meridian/typescript-config": "workspace:*",
     "@types/bun": "1.3.14",
     "eslint": "9.39.4",

@@ -1,1 +1,1 @@
-console.info('Meridian ws workspace ready.');
+console.info("Meridian ws workspace ready.");

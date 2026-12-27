@@ -5,7 +5,9 @@
     "": {
       "name": "meridian",
       "devDependencies": {
+        "@meridian/config": "workspace:*",
         "@meridian/eslint-config": "workspace:*",
+        "@meridian/prisma-db": "workspace:*",
         "@meridian/typescript-config": "workspace:*",
         "@types/bun": "1.3.14",
         "eslint": "9.39.4",
@@ -81,6 +83,9 @@
     },
     "packages/prisma-db": {
       "name": "@meridian/prisma-db",
+      "dependencies": {
+        "@meridian/config": "workspace:*",
+      },
       "devDependencies": {
         "prisma": "7.8.0",
       },

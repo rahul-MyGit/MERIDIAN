@@ -7,5 +7,9 @@
   },
   "scripts": {
     "migrate": "prisma migrate deploy"
+  },
+  "exports": "./local.ts",
+  "dependencies": {
+    "@meridian/config": "workspace:*"
   }
 }
