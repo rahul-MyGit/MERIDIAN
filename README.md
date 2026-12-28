@@ -180,3 +180,10 @@ Each market has separate ordered bid and ask trees. Prices are bigint fixed-poin
 - An order that reaches its own account stops there. Earlier trades stand and the residual is cancelled. A cancellation requires the original account and market. An unknown or unauthorized cancellation returns the same error.
 - The engine validates seed tick, lot and leverage limits, plans executions and reserves collateral before mutating the book. It rounds cumulative margin once per order and consumes only the difference on each fill. Filled margin stays in the position bucket until position management is implemented.
 - Run `bun run --cwd apps/engine benchmark` for 5,000 paired resting and crossing limit orders. This includes in-memory validation, accounting, matching and event creation. It excludes Redis, HTTP, network and database latency.
+
+To test the built engine against a **disposable local Redis instance** on port 56381, run the following from the repository root. This writes test and production namespace fixtures to that instance.
+
+```sh
+bun run build
+TEST_REDIS=1 MERIDIAN_REDIS_PORT=56381 bun run --cwd apps/engine scripts/check-runtime.ts
+```

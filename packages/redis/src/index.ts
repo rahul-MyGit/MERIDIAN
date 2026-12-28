@@ -1,3 +1,4 @@
+import { loadConfig } from "@meridian/config";
 import { connectRedis } from "@meridian/redis-client";
 import {
     engineCommand,
@@ -37,7 +38,7 @@ export class ExchangeStreams {
     private readonly output: string;
     private closed = false;
 
-    constructor(namespace = process.env.NODE_ENV || "development") {
+    constructor(namespace: string = loadConfig().NODE_ENV) {
         if (!/^[a-zA-Z0-9_-]+$/.test(namespace)) {
             this.close();
             throw new Error("Invalid stream namespace");

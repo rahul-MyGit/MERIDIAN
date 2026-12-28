@@ -1,3 +1,4 @@
+import { connectRedis } from "@meridian/redis-client";
 import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
 import { expect, it } from "vitest";
 import { ExchangeStreams, UnknownOutcome } from "./src";
@@ -61,3 +62,18 @@ it.skipIf(!process.env.TEST_REDIS)(
         }
     },
 );
+
+it.skipIf(!process.env.TEST_REDIS)("reconnects the client after a dropped socket", async () => {
+    const connection = connectRedis();
+    try {
+        expect(await connection.ping()).toBe("PONG");
+        const first = await connection.client("ID");
+        const ready = new Promise<void>((resolve) => connection.once("ready", () => resolve()));
+        connection.disconnect(true);
+        await ready;
+        expect(await connection.client("ID")).not.toBe(first);
+        expect(await connection.ping()).toBe("PONG");
+    } finally {
+        connection.disconnect();
+    }
+});

@@ -103,6 +103,7 @@
     "packages/redis": {
       "name": "@meridian/redis",
       "dependencies": {
+        "@meridian/config": "workspace:*",
         "@meridian/redis-client": "workspace:*",
         "@meridian/shared-types": "workspace:*",
         "zod": "4.4.3",

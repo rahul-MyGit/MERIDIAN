@@ -4,6 +4,7 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
+    "@meridian/config": "workspace:*",
     "@meridian/redis-client": "workspace:*",
     "@meridian/shared-types": "workspace:*",
     "zod": "4.4.3"
