@@ -1,3 +1,4 @@
+import { MatchingEngine } from "./matching";
 import { OrderBook } from "./orderbook";
 import { marketId } from "@meridian/types";
 import { AccountManager } from "./accounts";
@@ -27,6 +28,16 @@ export class Engine {
     }
 
     private readonly accounts = new AccountManager();
+    private readonly matching = new MatchingEngine(this.accounts);
+
+    balance(accountId: string) {
+        return this.accounts.read(accountId);
+    }
+
+    reconcile() {
+        return this.accounts.reconcile();
+    }
+
     constructor(private readonly allowDemoCredits = false) {}
 
     private prices = new Map<MarketId, Price>();
@@ -104,9 +115,15 @@ export class Engine {
             }
             case "order.create":
                 if (now >= command.expiresAt) return reject("ORDER_EXPIRED", "Submission expired");
-                return reject("ENGINE_UNAVAILABLE", "Matching is disabled");
+                return this.matching.create(
+                    command,
+                    now,
+                    this.books.get(command.data.marketId)!,
+                    markets[command.data.marketId],
+                    this.prices.get(command.data.marketId),
+                );
             case "order.cancel":
-                return reject("ORDER_NOT_FOUND", "Order not found");
+                return this.matching.cancel(command, this.books.get(command.data.marketId)!);
             case "funding.settle":
                 return reject("ENGINE_UNAVAILABLE", "Funding is disabled");
         }
