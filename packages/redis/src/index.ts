@@ -79,6 +79,23 @@ export class ExchangeStreams {
         }));
     }
 
+    // Persist first processing time so queue delays count toward expiry on every replay.
+    async processingTime(command: EngineCommand) {
+        const result = await this.writer.eval(
+            `
+            local saved = redis.call("HGET", KEYS[1], "appliedAt")
+            if saved then return saved end
+            local time = redis.call("TIME")
+            local ms = time[1] * 1000 + math.floor(time[2] / 1000)
+            redis.call("HSET", KEYS[1], "appliedAt", ms)
+            return tostring(ms)
+        `,
+            1,
+            this.input + ":" + command.commandId,
+        );
+        return z.coerce.number().int().nonnegative().parse(result);
+    }
+
     async publish(command: EngineCommand, events: EngineEvent[]) {
         const validated = batch.parse(events);
         if (

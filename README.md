@@ -2,7 +2,7 @@
 
 Meridian is a perpetual futures exchange in development. The initial design uses a single engine to match orders across multiple markets and manage shared account collateral. Orders and mark price updates will enter the same ordered command stream.
 
-**Current status — Exchange schema and shared contracts.** Prisma models exchange records in PostgreSQL. The workspace validates trading messages with Zod. The engine entry point loads its configuration and emits a structured startup log. The contracts define the messages future services will exchange. Order execution and network endpoints are still pending.
+**Current status — Engine foundation.** The engine processes ordered price updates and returns explicit rejections for unsupported commands. Matching and network endpoints are pending.
 
 ## Quick start
 
@@ -61,7 +61,7 @@ The migration seeds these provisional paper-trading settings once.
 
 ## Development
 
-The application scaffolds and workspace checks run independently of Docker. Run all applications in watch mode with `bun run dev`. To work on just the engine, run
+Workspace checks run without Docker by default. Start Redis before running the engine. Run all applications in watch mode with `bun run dev`. To work on just the engine, run
 
 ```sh
 bun run dev --filter=@meridian/engine
@@ -71,7 +71,7 @@ Edit `apps/engine/src/index.ts` to see Bun restart the entry point. Press Ctrl+C
 
 | Command                | Purpose                                                           |
 | ---------------------- | ----------------------------------------------------------------- |
-| `bun run start`        | Build and run each entry point once                               |
+| `bun run start`        | Build and start all entry points, including the persistent engine |
 | `bun run build`        | Bundle application entry points into each app's `dist/` directory |
 | `bun run typecheck`    | Check TypeScript across the workspace without emitting files      |
 | `bun run lint`         | Run ESLint with zero warnings allowed                             |
@@ -156,3 +156,9 @@ Retry an unknown outcome with the identical command ID, correlation ID and paylo
 There is no automatic trimming. Keep commands until covered by a verified snapshot and all replay readers. Keep outputs until all required consumers have committed them, including pending deliveries. Keep deduplication records across the full retry and replay windows. This grows memory until retention and snapshots are implemented.
 
 Run `TEST_REDIS=1 bun run test packages/redis` against a disposable Redis 7 instance. Tests use unique namespaces and leave stream records for inspection. Set `MERIDIAN_REDIS_PORT` to select its local port.
+
+## Engine process
+
+Start Redis with `bun run infra:up`, then run `bun run --cwd apps/engine serve`. Run one engine per environment. Send SIGUSR2 for the applied stream cursor and counters, SIGTERM or SIGINT for a graceful stop.
+
+The engine processes one input at a time, remembers its first processing timestamp in Redis and publishes a deterministic event batch before advancing. It replays from the beginning on restart. Keep the full input, timestamps and retry records together. Until versioned snapshots exist, use an isolated environment for incompatible behavior changes. A failed publish or conflicting replay stops the process. Investigate before restarting.
