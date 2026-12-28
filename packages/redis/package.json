@@ -1,5 +1,11 @@
 {
   "name": "@meridian/redis",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@meridian/redis-client": "workspace:*",
+    "@meridian/shared-types": "workspace:*",
+    "zod": "4.4.3"
+  }
 }
