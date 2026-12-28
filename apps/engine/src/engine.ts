@@ -1,3 +1,5 @@
+import { OrderBook } from "./orderbook";
+import { marketId } from "@meridian/types";
 import { AccountManager } from "./accounts";
 import {
     engineCommand,
@@ -18,6 +20,12 @@ export const markets = {
 } satisfies Record<MarketId, { tick: bigint; lot: bigint; maxLeverage: number }>;
 
 export class Engine {
+    private readonly books = new Map(marketId.options.map((id) => [id, new OrderBook(id)]));
+
+    depth(id: MarketId) {
+        return this.books.get(id)!.snapshot();
+    }
+
     private readonly accounts = new AccountManager();
     constructor(private readonly allowDemoCredits = false) {}
 

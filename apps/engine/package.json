@@ -11,9 +11,10 @@
   "dependencies": {
     "@meridian/config": "workspace:*",
     "@meridian/logger": "workspace:*",
+    "@meridian/math": "workspace:*",
     "@meridian/redis": "workspace:*",
     "@meridian/shared-types": "workspace:*",
     "@meridian/types": "workspace:*",
-    "@meridian/math": "workspace:*"
+    "js-sdsl": "4.4.2"
   }
 }

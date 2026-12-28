@@ -168,3 +168,7 @@ The engine processes one input at a time, remembers its first processing timesta
 The engine initializes account balances at zero. Its internal `demo.credit` command is enabled only in development and test environments. Use a fresh command ID for each intended credit and repeat the original command on retry. Redis producers must be trusted.
 
 The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals and outstanding holds. Database projection and position closing are later stages.
+
+## Market depth
+
+Each market has separate ordered bid and ask trees. Prices are bigint fixed-point units, bids descend and asks ascend. Resting orders keep FIFO priority at each price, even after partial fills. Every successful mutation returns the next per-market sequence and **absolute** level quantity. Zero removes a level. Replace local depth with a fresh snapshot after any gap. Build a match plan before changing a book during traversal.
