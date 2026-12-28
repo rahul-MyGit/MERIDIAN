@@ -1,3 +1,254 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../../db/generated"
+  runtime  = "bun"
+}
+
 datasource db {
   provider = "postgresql"
+}
+
+enum Side {
+  buy
+  sell
+}
+
+enum Direction {
+  long
+  short
+}
+
+enum OrderType {
+  limit
+  market
+}
+
+enum OrderStatus {
+  open
+  partially_filled
+  filled
+  cancelled
+}
+
+enum ReservationStatus {
+  active
+  consumed
+  released
+}
+
+enum AccountKind {
+  trader
+  insurance
+  treasury
+  fees
+}
+
+enum BalanceBucket {
+  available
+  reserved
+  position_margin
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  accounts     Account[]
+}
+
+model Account {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String?       @db.Uuid
+  user      User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  kind      AccountKind   @default(trader)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  balance   Balance?
+  orders    Order[]
+  positions Position[]
+  entries   LedgerEntry[]
+
+  @@index([userId])
+}
+
+model Balance {
+  accountId      String   @id @db.Uuid
+  account        Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  available      Decimal  @default(0) @db.Decimal(82, 18)
+  reserved       Decimal  @default(0) @db.Decimal(82, 18)
+  positionMargin Decimal  @default(0) @db.Decimal(82, 18)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model Market {
+  id          String              @id
+  tickSize    Decimal             @db.Decimal(82, 18)
+  lotSize     Decimal             @db.Decimal(82, 18)
+  maxLeverage Int
+  orders      Order[]
+  positions   Position[]
+  settlements FundingSettlement[]
+}
+
+model Order {
+  id                String             @id @db.Uuid
+  clientOrderId     String             @db.Uuid
+  accountId         String             @db.Uuid
+  account           Account            @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  marketId          String
+  market            Market             @relation(fields: [marketId], references: [id], onDelete: Restrict)
+  side              Side
+  type              OrderType
+  price             Decimal?           @db.Decimal(82, 18)
+  slippageBps       Int?
+  leverage          Int
+  quantity          Decimal            @db.Decimal(82, 18)
+  remainingQuantity Decimal            @db.Decimal(82, 18)
+  status            OrderStatus
+  createdAt         DateTime           @db.Timestamptz(3)
+  reservation       MarginReservation?
+  makerFills        Fill[]             @relation("Maker")
+  takerFills        Fill[]             @relation("Taker")
+
+  @@unique([accountId, clientOrderId])
+  @@unique([id, marketId])
+  @@index([accountId, marketId, status, createdAt])
+}
+
+model Fill {
+  tradeId      String   @id @db.Uuid
+  marketId     String
+  makerOrderId String   @db.Uuid
+  takerOrderId String   @db.Uuid
+  maker        Order    @relation("Maker", fields: [makerOrderId, marketId], references: [id, marketId], onDelete: Restrict)
+  taker        Order    @relation("Taker", fields: [takerOrderId, marketId], references: [id, marketId], onDelete: Restrict)
+  takerSide    Side
+  price        Decimal  @db.Decimal(82, 18)
+  quantity     Decimal  @db.Decimal(82, 18)
+  executedAt   DateTime @db.Timestamptz(3)
+
+  @@index([marketId, executedAt, tradeId])
+  @@index([makerOrderId])
+  @@index([takerOrderId])
+}
+
+model Position {
+  id            String           @id @default(uuid()) @db.Uuid
+  accountId     String           @db.Uuid
+  account       Account          @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  marketId      String
+  market        Market           @relation(fields: [marketId], references: [id], onDelete: Restrict)
+  direction     Direction
+  quantity      Decimal          @db.Decimal(82, 18)
+  entryPrice    Decimal          @db.Decimal(82, 18)
+  margin        Decimal          @db.Decimal(82, 18)
+  realizedPnl   Decimal          @default(0) @db.Decimal(82, 18)
+  unrealizedPnl Decimal          @default(0) @db.Decimal(82, 18)
+  openedAt      DateTime         @db.Timestamptz(3)
+  closedAt      DateTime?        @db.Timestamptz(3)
+  funding       FundingPayment[]
+  liquidations  Liquidation[]
+
+  @@unique([id, marketId])
+  @@index([accountId, marketId, openedAt])
+}
+
+model MarginReservation {
+  id        String            @id @db.Uuid
+  orderId   String            @unique @db.Uuid
+  order     Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  amount    Decimal           @db.Decimal(82, 18)
+  remaining Decimal           @db.Decimal(82, 18)
+  status    ReservationStatus
+}
+
+model LedgerTransaction {
+  id             String           @id @default(uuid()) @db.Uuid
+  entryCount     Int              @default(2)
+  idempotencyKey String           @unique
+  reason         String
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  entries        LedgerEntry[]
+  payments       FundingPayment[]
+  liquidations   Liquidation[]
+}
+
+model LedgerEntry {
+  transactionId String            @db.Uuid
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  line          Int
+  accountId     String            @db.Uuid
+  account       Account           @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  bucket        BalanceBucket
+  amount        Decimal           @db.Decimal(82, 18)
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@id([transactionId, line])
+  @@index([accountId, createdAt])
+}
+
+model FundingSettlement {
+  marketId       String
+  market         Market           @relation(fields: [marketId], references: [id], onDelete: Restrict)
+  settlementTime DateTime         @db.Timestamptz(3)
+  rate           Decimal          @db.Decimal(82, 18)
+  markPrice      Decimal          @db.Decimal(82, 18)
+  payments       FundingPayment[]
+
+  @@id([marketId, settlementTime])
+}
+
+model FundingPayment {
+  positionId     String            @db.Uuid
+  marketId       String
+  settlementTime DateTime          @db.Timestamptz(3)
+  position       Position          @relation(fields: [positionId, marketId], references: [id, marketId], onDelete: Restrict)
+  settlement     FundingSettlement @relation(fields: [marketId, settlementTime], references: [marketId, settlementTime], onDelete: Restrict)
+  amount         Decimal           @db.Decimal(82, 18)
+  transactionId  String            @db.Uuid
+  transaction    LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@id([positionId, marketId, settlementTime])
+  @@index([marketId, settlementTime])
+  @@index([transactionId])
+}
+
+model Liquidation {
+  id            String            @id @db.Uuid
+  positionId    String            @db.Uuid
+  marketId      String
+  position      Position          @relation(fields: [positionId, marketId], references: [id, marketId], onDelete: Restrict)
+  markPrice     Decimal           @db.Decimal(82, 18)
+  quantity      Decimal           @db.Decimal(82, 18)
+  realizedPnl   Decimal           @db.Decimal(82, 18)
+  transactionId String            @db.Uuid
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  occurredAt    DateTime          @db.Timestamptz(3)
+
+  @@index([marketId, occurredAt])
+  @@index([positionId, occurredAt])
+  @@index([transactionId])
+}
+
+model EngineSnapshot {
+  stream    String
+  sequence  BigInt
+  streamId  String
+  version   Int
+  location  String
+  checksum  String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([stream, sequence])
+  @@unique([stream, streamId])
+}
+
+model ProcessedEvent {
+  consumer    String
+  eventId     String   @db.Uuid
+  sequence    BigInt
+  processedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([consumer, eventId])
+  @@unique([consumer, sequence])
 }

@@ -2,7 +2,7 @@
 
 Meridian is a perpetual futures exchange in development. The initial design uses a single engine to match orders across multiple markets and manage shared account collateral. Orders and mark price updates will enter the same ordered command stream.
 
-**Current status — Phase 3, shared contracts.** The workspace validates trading messages with Zod. The engine entry point loads its configuration and emits a structured startup log. The contracts define the messages future services will exchange. Order execution and network endpoints are still pending.
+**Current status — Exchange schema and shared contracts.** Prisma models exchange records in PostgreSQL. The workspace validates trading messages with Zod. The engine entry point loads its configuration and emits a structured startup log. The contracts define the messages future services will exchange. Order execution and network endpoints are still pending.
 
 ## Quick start
 
@@ -39,6 +39,25 @@ Only the loopback interface exposes these ports. Containers on the Compose netwo
 PostgreSQL data and Redis append-only files survive container recreation. Redis syncs the append-only file to disk every second, so a sudden host failure can lose recent writes. It uses `noeviction` to prevent memory pressure from evicting keys.
 
 Local port overrides must be decimal integers from 1 through 65535. To change a host port or set a local database password, copy `.env.example` to `.env` in the repository root and edit it before first startup. PostgreSQL initializes the password only when the data volume is empty. Editing the file later does not rotate an existing password.
+
+## Exchange database
+
+The schema and migration history live in `packages/prisma-db/prisma`. Use `bun run db:generate` to regenerate the typed client in `packages/db/generated`. The type check does this automatically. Server code can import `createDatabase` from `@meridian/db` and supply a PostgreSQL connection string.
+
+After `bun run infra:up`, run `bun run db:check` to exercise the database constraints in a transaction that rolls back its fixtures. Apply migrations with `bun run db:migrate` to preserve the PostgreSQL checks and triggers.
+
+- Monetary fields use `NUMERIC(82,18)`. Pass decimal strings to Prisma and use `toFixed()` on returned Decimal values to avoid floating-point conversion.
+- An account can have one open position per market. Closed positions retain funding and liquidation history. Each reservation belongs to an order, which identifies the account.
+- Insert a ledger transaction and its signed entries together. Number entries from 1 through `entryCount` (default 2). The database checks that the sum is zero at commit. Corrections require a new transaction.
+- Processed event IDs are unique per consumer. Snapshots record the stream cursor, sequence, version, storage location and checksum.
+
+The migration seeds these provisional paper-trading settings once.
+
+| Market | Price tick | Quantity lot | Maximum leverage |
+| ------ | ---------- | ------------ | ---------------- |
+| BTCUSD | 0.10       | 0.001        | 10×              |
+| ETHUSD | 0.01       | 0.01         | 10×              |
+| SOLUSD | 0.001      | 0.1          | 10×              |
 
 ## Development
 
