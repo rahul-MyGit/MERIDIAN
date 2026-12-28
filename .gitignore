@@ -32,3 +32,6 @@ plans/
 
 # Regenerated from the Prisma schema
 /packages/db/generated/
+
+# Local diagram sources
+*.excalidraw
