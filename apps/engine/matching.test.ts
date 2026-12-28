@@ -1,0 +1,299 @@
+import { expect, it } from "vitest";
+import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
+import { ExchangeStreams } from "@meridian/redis";
+import { parseDecimal } from "@meridian/math";
+import { Engine } from "./src/engine";
+import { EngineRunner } from "./src/runner";
+
+const buyer = createId();
+const seller = createId();
+const other = createId();
+
+function headers() {
+    return { version: 1, commandId: createId(), correlationId: createId(), receivedAt: 1 } as const;
+}
+
+function credit(accountId: string, amount = "1000"): EngineCommand {
+    return { ...headers(), type: "demo.credit", accountId, data: { amount } };
+}
+
+function limit(
+    accountId: string,
+    side: "buy" | "sell",
+    price: string,
+    quantity = "1",
+    leverage = 1,
+): Extract<EngineCommand, { type: "order.create" }> {
+    return {
+        ...headers(),
+        type: "order.create",
+        accountId,
+        expiresAt: 10000,
+        data: {
+            type: "limit",
+            marketId: "BTCUSD",
+            clientOrderId: createId(),
+            side,
+            price,
+            quantity,
+            leverage,
+        },
+    };
+}
+
+function market(
+    accountId: string,
+    side: "buy" | "sell",
+    quantity: string,
+    slippageBps = 100,
+): EngineCommand {
+    return {
+        ...headers(),
+        type: "order.create",
+        accountId,
+        expiresAt: 10000,
+        data: {
+            type: "market",
+            marketId: "BTCUSD",
+            clientOrderId: createId(),
+            side,
+            quantity,
+            leverage: 1,
+            slippageBps,
+        },
+    };
+}
+
+function cancel(accountId: string, orderId: string): EngineCommand {
+    return { ...headers(), type: "order.cancel", accountId, data: { marketId: "BTCUSD", orderId } };
+}
+
+function setup() {
+    const engine = new Engine(true);
+    for (const id of [buyer, seller, other]) engine.apply(credit(id), 1);
+    engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: "100", indexPrice: "100", sourceTime: 1 },
+        },
+        1,
+    );
+    return engine;
+}
+
+function finalOrder(events: EngineEvent[]) {
+    const last = events.at(-1);
+    if (last?.type !== "order.updated") throw new Error("Expected order update");
+    return last.data;
+}
+function trades(events: EngineEvent[]) {
+    return events.filter((event) => event.type === "trade.executed").map((event) => event.data);
+}
+
+it("matches price then FIFO across levels and emits unique deterministic fills", () => {
+    const engine = setup();
+    const replay = setup();
+    const commands = [
+        limit(seller, "sell", "101", "2"),
+        limit(seller, "sell", "100"),
+        limit(other, "sell", "100"),
+        limit(buyer, "buy", "102", "3"),
+    ];
+    const results = commands.map((command) => engine.apply(command, 2));
+    expect(commands.map((command) => replay.apply(command, 2))).toEqual(results);
+    const fills = trades(results[3]!);
+    expect(fills.map((fill) => fill.makerOrderId)).toEqual(
+        [1, 2, 0].map((i) => finalOrder(results[i]!).orderId),
+    );
+    expect(fills.map((fill) => fill.price)).toEqual(["100", "100", "101"]);
+    expect(new Set(fills.map((fill) => fill.tradeId)).size).toBe(3);
+    expect(finalOrder(results[3]!).status).toBe("filled");
+    expect(engine.depth("BTCUSD").asks).toEqual([
+        { price: parseDecimal("101"), quantity: parseDecimal("1") },
+    ]);
+    expect(engine.balance(buyer)).toMatchObject({
+        available: "699",
+        positionMargin: "301",
+        reserved: "0",
+    });
+    expect(engine.balance(seller)).toMatchObject({
+        available: "698",
+        positionMargin: "201",
+        reserved: "101",
+    });
+    engine.reconcile();
+});
+
+it.each(["buy", "sell"] as const)(
+    "bounds a market %s by mark price and cancels the rest",
+    (side) => {
+        const engine = setup();
+        const opposite = side === "buy" ? "sell" : "buy";
+        const inside = side === "buy" ? "101" : "99";
+        engine.apply(limit(seller, opposite, side === "buy" ? "101.1" : "98.9"), 2);
+        engine.apply(limit(seller, opposite, inside), 2);
+        const events = engine.apply(market(buyer, side, "3"), 3);
+        expect(trades(events)).toMatchObject([{ price: inside, quantity: "1", takerSide: side }]);
+        expect(finalOrder(events)).toMatchObject({ status: "cancelled", remainingQuantity: "2" });
+        expect(engine.balance(buyer)).toMatchObject({ reserved: "0", positionMargin: inside });
+        expect(engine.apply(market(buyer, side, "1"), 4)[0]?.data).toMatchObject({
+            code: "NO_LIQUIDITY",
+        });
+        engine.reconcile();
+    },
+);
+
+it("protects ownership and releases only unmatched margin on cancellation", () => {
+    const engine = setup();
+    const order = finalOrder(engine.apply(limit(seller, "sell", "100", "2"), 2));
+    engine.apply(market(buyer, "buy", "0.5"), 3);
+    expect(engine.apply(cancel(buyer, order.orderId), 4)[0]?.data).toMatchObject({
+        code: "ORDER_NOT_FOUND",
+    });
+    const command = cancel(seller, order.orderId);
+    const result = engine.apply(command, 5);
+    expect(finalOrder(result)).toMatchObject({ status: "cancelled", remainingQuantity: "1.5" });
+    expect(engine.apply(command, 6)).toEqual(result);
+    expect(engine.balance(seller)).toMatchObject({
+        available: "950",
+        reserved: "0",
+        positionMargin: "50",
+    });
+    expect(engine.depth("BTCUSD").asks).toEqual([]);
+    engine.reconcile();
+});
+
+it("prevents self-trades and never crosses a resting residual", () => {
+    const engine = setup();
+    engine.apply(limit(other, "buy", "102"), 2);
+    engine.apply(limit(seller, "buy", "101"), 2);
+    const events = engine.apply(limit(seller, "sell", "100", "3"), 2);
+    expect(finalOrder(events)).toMatchObject({ status: "cancelled", remainingQuantity: "2" });
+    expect(trades(events)).toHaveLength(1);
+    expect(engine.apply(limit(seller, "sell", "101"), 3)[0]?.data).toMatchObject({
+        code: "SELF_TRADE",
+    });
+    expect(engine.depth("BTCUSD").asks).toHaveLength(0);
+    expect(engine.balance(seller)).toMatchObject({ reserved: "101", positionMargin: "102" });
+    engine.reconcile();
+});
+
+it("does not match before successful reservation or charge for a retry", () => {
+    const engine = setup();
+    const btc = limit(buyer, "buy", "800");
+    const initial = engine.apply(btc, 2);
+    expect(engine.apply(btc, 3)).toEqual(initial);
+    expect(engine.apply({ ...btc, commandId: createId() }, 3)[0]?.data).toMatchObject({
+        code: "DUPLICATE_ORDER",
+    });
+    const eth = limit(buyer, "buy", "700");
+    eth.data.marketId = "ETHUSD";
+    expect(engine.apply(eth, 3)[0]?.data).toMatchObject({ code: "INSUFFICIENT_MARGIN" });
+    expect(engine.depth("ETHUSD").bids).toHaveLength(0);
+    expect(engine.apply(limit(seller, "sell", "800", "2"), 4)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    expect(engine.depth("BTCUSD").bids[0]?.quantity).toBe(parseDecimal("1"));
+    engine.reconcile();
+});
+
+it("preserves collateral across partial fills and a taker-to-maker switch", () => {
+    const engine = setup();
+    engine.apply(limit(buyer, "buy", "100", "0.001"), 2);
+    const crossing = engine.apply(limit(seller, "sell", "99.9", "0.003", 3), 3);
+    expect(finalOrder(crossing).status).toBe("partially_filled");
+    engine.apply(limit(buyer, "buy", "100", "0.001"), 4);
+    engine.apply(limit(other, "buy", "100", "0.001"), 5);
+    expect(engine.balance(seller)).toMatchObject({
+        reserved: "0",
+        positionMargin: "0.099933333333333334",
+    });
+    engine.reconcile();
+});
+
+it("rejects invalid increments, excessive leverage and stale market orders", () => {
+    const engine = setup();
+    for (const request of [
+        limit(buyer, "buy", "10.01"),
+        limit(buyer, "buy", "10", "0.0001"),
+        limit(buyer, "buy", "10", "1", 11),
+    ]) {
+        expect(engine.apply(request, 2)[0]?.data).toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    expect(engine.apply(market(buyer, "buy", "1"), 6000)[0]?.data).toMatchObject({
+        code: "STALE_PRICE",
+    });
+    expect(engine.depth("BTCUSD").sequence).toBe(0);
+});
+
+it.skipIf(!process.env.TEST_REDIS)(
+    "settles orders through Redis and replays the complete session",
+    async () => {
+        const namespace = createId();
+        const api = new ExchangeStreams(namespace);
+        const ask = limit(seller, "sell", "100");
+        const bid = limit(buyer, "buy", "101");
+        ask.expiresAt = bid.expiresAt = Date.now() + 60000;
+        try {
+            for (const input of [credit(seller), credit(buyer), ask, bid]) await api.submit(input);
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const controller = new AbortController();
+                const runner = new EngineRunner(new ExchangeStreams(namespace), true);
+                const task = runner.run(controller.signal);
+                try {
+                    await expect.poll(() => runner.health.commands).toBe(4);
+                    const response = await api.request(bid);
+                    expect(trades(response)).toHaveLength(1);
+                    expect(finalOrder(response).status).toBe("filled");
+                } finally {
+                    controller.abort();
+                    await task;
+                }
+            }
+            await api.createGroup("audit");
+            expect(await api.readEvents("audit", "reader")).toHaveLength(4);
+        } finally {
+            api.close();
+        }
+    },
+);
+
+it("normalizes UUIDs consistently with the database", () => {
+    const engine = setup();
+    const ask = limit(seller, "sell", "100");
+    engine.apply(ask, 2);
+    const buy = limit(seller.toUpperCase(), "buy", "100");
+    expect(engine.apply(buy, 3)[0]?.data).toMatchObject({ code: "SELF_TRADE" });
+});
+
+it("conserves executed plus resting quantities across repeated sweeps", () => {
+    const engine = setup();
+    let bought = 0n;
+    let sold = 0n;
+    let executed = 0n;
+    const tradeIds = new Set<string>();
+    for (let i = 1; i <= 180; i++) {
+        const buy = i % 3 !== 0;
+        const lots = BigInt(1 + (i % 8));
+        const quantity = "0.00" + lots;
+        const price = String(98 + ((i * 7) % 5));
+        const response = engine.apply(
+            limit(buy ? buyer : seller, buy ? "buy" : "sell", price, quantity, 7),
+            2 + i,
+        );
+        if (buy) bought += parseDecimal(quantity);
+        else sold += parseDecimal(quantity);
+        for (const fill of trades(response)) {
+            expect(tradeIds.has(fill.tradeId)).toBe(false);
+            tradeIds.add(fill.tradeId);
+            executed += parseDecimal(fill.quantity);
+        }
+        const { asks, bids } = engine.depth("BTCUSD");
+        expect(bids.reduce((sum, level) => sum + level.quantity, executed)).toBe(bought);
+        expect(asks.reduce((sum, level) => sum + level.quantity, executed)).toBe(sold);
+        if (asks[0] && bids[0]) expect(bids[0].price).toBeLessThan(asks[0].price);
+    }
+    expect(executed).toBeGreaterThan(0n);
+    engine.reconcile();
+});

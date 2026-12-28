@@ -7,6 +7,8 @@ export const errorCode = z.enum([
     "UNKNOWN_MARKET",
     "INSUFFICIENT_MARGIN",
     "DUPLICATE_ORDER",
+    "SELF_TRADE",
+    "NO_LIQUIDITY",
     "ORDER_NOT_FOUND",
     "STALE_PRICE",
     "ORDER_EXPIRED",

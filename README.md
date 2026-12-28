@@ -2,7 +2,7 @@
 
 Meridian is a perpetual futures exchange in development. The initial design uses a single engine to match orders across multiple markets and manage shared account collateral. Orders and mark price updates will enter the same ordered command stream.
 
-**Current status — Engine foundation.** The engine processes ordered price updates and returns explicit rejections for unsupported commands. Matching and network endpoints are pending.
+**Current status — Paper matching.** The engine accepts internal Redis commands for demo credits, price updates, limit and market orders, and cancellations. HTTP endpoints, position management, PnL settlement, liquidations and funding are still pending.
 
 ## Quick start
 
@@ -172,3 +172,11 @@ The account owner serializes reservations across markets. Fills move collateral 
 ## Market depth
 
 Each market has separate ordered bid and ask trees. Prices are bigint fixed-point units, bids descend and asks ascend. Resting orders keep FIFO priority at each price, even after partial fills. Every successful mutation returns the next per-market sequence and **absolute** level quantity. Zero removes a level. Replace local depth with a fresh snapshot after any gap. Build a match plan before changing a book during traversal.
+
+## Matching behavior
+
+- Send version 1 commands through `ExchangeStreams.request`. Supply a unique command ID and correlation ID, Unix milliseconds for receipt and expiry, and a stable client order ID. The returned batch is for internal consumers. Never forward it wholesale to a trader.
+- A limit order trades at resting prices in price-time order, then rests any eligible remainder. Market orders use the latest mark (at most five seconds old) as the slippage reference. The bound is inclusive. A market order never rests. No eligible liquidity rejects the request, and a partially executed market order cancels the unmatched remainder.
+- An order that reaches its own account stops there. Earlier trades stand and the residual is cancelled. A cancellation requires the original account and market. An unknown or unauthorized cancellation returns the same error.
+- The engine validates seed tick, lot and leverage limits, plans executions and reserves collateral before mutating the book. It rounds cumulative margin once per order and consumes only the difference on each fill. Filled margin stays in the position bucket until position management is implemented.
+- Run `bun run --cwd apps/engine benchmark` for 5,000 paired resting and crossing limit orders. This includes in-memory validation, accounting, matching and event creation. It excludes Redis, HTTP, network and database latency.

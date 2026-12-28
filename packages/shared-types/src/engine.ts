@@ -1,5 +1,7 @@
 import {
     account,
+    amount,
+    side,
     fill,
     id,
     marketId,
@@ -65,6 +67,16 @@ const event = z.strictObject({
 });
 
 export const engineEvent = z.discriminatedUnion("type", [
+    event.extend({
+        type: z.literal("depth.updated"),
+        data: z.strictObject({
+            marketId,
+            side,
+            sequence: z.int().positive(),
+            price: positiveAmount,
+            quantity: amount,
+        }),
+    }),
     event.extend({ type: z.literal("price.updated"), data: priceUpdate }),
     event.extend({ type: z.literal("order.updated"), data: order }),
     event.extend({ type: z.literal("trade.executed"), data: fill }),

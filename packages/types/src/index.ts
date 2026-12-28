@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 export const marketId = z.enum(["BTCUSD", "ETHUSD", "SOLUSD"]);
-export const id = z.uuid();
+// PostgreSQL treats UUID case variants as the same key. Match that in memory.
+export const id = z.uuid().toLowerCase();
 export const timestamp = z.int().nonnegative();
 export const side = z.enum(["buy", "sell"]);
 
