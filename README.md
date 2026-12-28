@@ -1,24 +1,108 @@
 # Meridian
 
-Meridian is a perpetual futures exchange in development. The initial design uses a single engine to match orders across multiple markets and manage shared account collateral. Orders and mark price updates will enter the same ordered command stream.
+Meridian is a paper trading engine for perpetual futures built with TypeScript and Bun. Each trader uses one collateral balance across BTCUSD, ETHUSD and SOLUSD.
 
-**Current status — Paper matching.** The engine accepts internal Redis commands for demo credits, price updates, limit and market orders, and cancellations. HTTP endpoints, position management, PnL settlement, liquidations and funding are still pending.
+![Orders, cancellations, mark prices and demo credits enter one Redis stream. One engine manages collateral and matches orders, then publishes events.](assets/readme/architecture.png)
 
-## Quick start
+[Engine source](apps/engine/src) · [Matching rules](apps/engine/src/matching/plan.ts) · [Editable diagram](assets/readme/architecture.excalidraw)
 
-Use Bun 1.3.14, Node.js 22.12+ (22 LTS), and Docker with Compose v2.17 or newer. Bun manages dependencies and runs the application entry points. Node.js runs development tools such as ESLint and Vitest.
+## Try a match
 
-From the repository root, run
+Use Bun 1.3.14 and Node.js 22.12+ from the repository root. This example runs in memory without Docker.
 
 ```sh
 bun install --frozen-lockfile
-bun run check
-bun run infra:up
+bun run test apps/engine/matching.test.ts -t "matches price then FIFO"
 ```
 
-The first startup downloads the images and creates two named volumes. Compose waits for both services to pass their health checks. Prisma then applies pending migrations, and a Bun script checks the TimescaleDB extension and sends Redis a PING.
+The [test](apps/engine/matching.test.ts) submits a buy for 3 BTC with a $102 limit. The book has two 1 BTC sell orders at $100 and one 2 BTC sell order at $101.
 
-## Local infrastructure
+The two $100 orders fill in arrival order. The buyer gets the last 1 BTC at $101, leaving 1 BTC on the book.
+
+## Run the engine
+
+With Docker Compose v2.17+ installed, start the local services and the engine.
+
+```sh
+bun run infra:up
+bun run --cwd apps/engine serve
+```
+
+The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. The public API, trading interface, position management, PnL settlement, liquidations and funding are still in development.
+
+## Planned architecture
+
+Today, one process handles every market. If a busy market needs its own engine, the proposed design keeps **one writer per account** and **one writer per order book**.
+
+![Planned limit order flow. The account engine rejects orders or reserves collateral. Each market engine reads orders and prices in sequence, checks approvals and reports results to the account engine.](assets/readme/future.png)
+
+[Open full size](assets/readme/future.png) · [Editable Excalidraw file](assets/readme/future.excalidraw)
+
+Suppose a trader has **$100** and submits BTC and ETH orders at the same time. If BTC reserves $80 first, only $20 remains. The account engine rejects an ETH order that needs $70 before it reaches the ETH book.
+
+Each market would process orders, cancellations and mark prices in stream order. The account engine would apply fills and release unused collateral only after confirming the final outcome. A timeout alone would leave the hold in place.
+
+## Developer reference
+
+<details>
+<summary>Order matching, market depth and collateral</summary>
+
+### Matching behavior
+
+- Send version 1 commands through `ExchangeStreams.request`. Supply a unique command ID and correlation ID, Unix milliseconds for receipt and expiry, and a stable client order ID. The returned batch is for internal consumers. Never forward it wholesale to a trader.
+- A limit order trades at resting prices in price-time order, then rests any eligible remainder. Market orders use the latest mark (at most five seconds old) as the slippage reference. The bound is inclusive. A market order never rests. No eligible liquidity rejects the request, and a partially executed market order cancels the unmatched remainder.
+- An order that reaches its own account stops there. Earlier trades stand and the residual is cancelled. A cancellation requires the original account and market. An unknown or unauthorized cancellation returns the same error.
+- The engine validates seed tick, lot and leverage limits, plans executions and reserves collateral before mutating the book. It rounds cumulative margin once per order and consumes only the difference on each fill. Filled margin stays in the position bucket until position management is implemented.
+- Run `bun run --cwd apps/engine benchmark` for 5,000 paired resting and crossing limit orders. This includes in-memory validation, accounting, matching and event creation. It excludes Redis, HTTP, network and database latency.
+
+#### Integration test
+
+To test the built engine against a **disposable local Redis instance** on port 56381, run the following from the repository root. This writes test and production namespace fixtures to that instance.
+
+```sh
+bun run build
+TEST_REDIS=1 MERIDIAN_REDIS_PORT=56381 bun run --cwd apps/engine scripts/check-runtime.ts
+```
+
+### Market depth
+
+Each market has separate ordered bid and ask trees. Prices are bigint fixed-point units, bids descend and asks ascend. Resting orders keep FIFO priority at each price, even after partial fills. Every successful mutation returns the next per-market sequence and **absolute** level quantity. Zero removes a level. Replace local depth with a fresh snapshot after any gap. Build a match plan before changing a book during traversal.
+
+### Paper collateral
+
+The engine initializes account balances at zero. Its internal `demo.credit` command is enabled only in development and test environments. Use a fresh command ID for each intended credit and repeat the original command on retry. Redis producers must be trusted.
+
+The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals and outstanding holds. Database projection and position closing are later stages.
+
+</details>
+
+<details>
+<summary>Redis streams, retries and recovery</summary>
+
+### Engine process
+
+Start Redis with `bun run infra:up`, then run `bun run --cwd apps/engine serve`. Run one engine per environment. Send SIGUSR2 for the applied stream cursor and counters, SIGTERM or SIGINT for a graceful stop.
+
+The engine processes one input at a time, remembers its first processing timestamp in Redis and publishes a deterministic event batch before advancing. It replays from the beginning on restart. Keep the full input, timestamps and retry records together. Until versioned snapshots exist, use an isolated environment for incompatible behavior changes. A failed publish or conflicting replay stops the process. Investigate before restarting.
+
+### Redis streams
+
+Use one `ExchangeStreams` instance per reading loop. Each has a dedicated blocking connection and a separate writer. Orders, prices and funding share `meridian:<environment>:commands`. Read from `0-0` on cold start and advance the cursor only after successful handling. The events stream contains one validated batch per command. Treat an entire batch as internal data, which may include multiple accounts.
+
+Retry an unknown outcome with the identical command ID, correlation ID and payload. A matching retry reuses the original stream entry and result. A changed payload conflicts. Transport failures can also leave an unknown outcome. Use different consumer groups for independent downstream jobs. Commit each batch before acknowledgement, and scan pending work with `reclaim` until its cursor returns to `0-0`.
+
+There is no automatic trimming. Keep commands until covered by a verified snapshot and all replay readers. Keep outputs until all required consumers have committed them, including pending deliveries. Keep deduplication records across the full retry and replay windows. This grows memory until retention and snapshots are implemented.
+
+Run `TEST_REDIS=1 bun run test packages/redis` against a disposable Redis 7 instance. Tests use unique namespaces and leave stream records for inspection. Set `MERIDIAN_REDIS_PORT` to select its local port.
+
+</details>
+
+<details>
+<summary>Local services, ports and database setup</summary>
+
+### Local infrastructure
+
+The first startup downloads the images and creates two named volumes. Compose waits for both services to pass their health checks. Prisma then applies pending migrations, and a Bun script checks the TimescaleDB extension and sends Redis a PING.
 
 | Service                        | Host address      | Compose address |
 | ------------------------------ | ----------------- | --------------- |
@@ -40,7 +124,7 @@ PostgreSQL data and Redis append-only files survive container recreation. Redis 
 
 Local port overrides must be decimal integers from 1 through 65535. To change a host port or set a local database password, copy `.env.example` to `.env` in the repository root and edit it before first startup. PostgreSQL initializes the password only when the data volume is empty. Editing the file later does not rotate an existing password.
 
-## Exchange database
+### Exchange database
 
 The schema and migration history live in `packages/prisma-db/prisma`. Use `bun run db:generate` to regenerate the typed client in `packages/db/generated`. The type check does this automatically. Server code can import `createDatabase` from `@meridian/db` and supply a PostgreSQL connection string.
 
@@ -59,7 +143,12 @@ The migration seeds these provisional paper-trading settings once.
 | ETHUSD | 0.01       | 0.01         | 10×              |
 | SOLUSD | 0.001      | 0.1          | 10×              |
 
-## Development
+</details>
+
+<details>
+<summary>Workspace, tests and build commands</summary>
+
+### Development
 
 Workspace checks run without Docker by default. Start Redis before running the engine. Run all applications in watch mode with `bun run dev`. To work on just the engine, run
 
@@ -80,7 +169,30 @@ Edit `apps/engine/src/index.ts` to see Bun restart the entry point. Press Ctrl+C
 | `bun run test`         | Run Vitest once                                                   |
 | `bun run check`        | Run all checks and build the applications                         |
 
-## Shared contracts
+### Workspace layout
+
+The directories below reserve boundaries for the exchange as it grows.
+
+| Directory           | Intended responsibility                                  |
+| ------------------- | -------------------------------------------------------- |
+| `apps/engine`       | Order books, matching, account balances, and risk checks |
+| `apps/backend`      | HTTP API and authentication                              |
+| `apps/frontend`     | Trading terminal and market views                        |
+| `apps/ws`           | Live market and account updates                          |
+| `apps/binance-ws`   | External reference prices                                |
+| `apps/db-poller`    | Persist exchange events                                  |
+| `apps/db`           | Market data aggregation and retention                    |
+| `apps/market-maker` | Simulated liquidity for development                      |
+| `apps/tests`        | Workspace checks and integration tests                   |
+
+Shared tooling lives in `packages/typescript-config` and `packages/eslint-config`. The Prisma schema and versioned SQL migrations live in `packages/prisma-db/prisma`. Commit dependency changes together with `bun.lock`.
+
+</details>
+
+<details>
+<summary>Message contracts and financial math</summary>
+
+### Shared contracts
 
 | Package                  | Responsibility                                                                                                  |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
@@ -111,7 +223,7 @@ Engine commands, events, and WebSocket updates use schema version `1`. Times are
 
 Run `bun run test apps/tests/contracts.test.ts` to check the message examples and rejection cases. Set `LOG_LEVEL` to `debug`, `info` (default), `warn`, or `error` to filter the engine log.
 
-## Financial math
+### Financial math
 
 `@meridian/math` uses 18 decimal places for prices, quantities and collateral. Convert contract strings with `parseDecimal` and `formatDecimal`. Inputs beyond 18 fractional digits are rejected. Use `serializeAmounts` on objects where every bigint represents a fixed-point amount. Keep raw step counts and sequence numbers separate.
 
@@ -129,61 +241,4 @@ formatDecimal(initialMargin({ price, quantity }, 5n)); // "125.001"
 
 Run `bun run test packages/math` for precision, rounding and trading examples.
 
-## Workspace layout
-
-The directories below reserve boundaries for the exchange as it grows.
-
-| Directory           | Intended responsibility                                  |
-| ------------------- | -------------------------------------------------------- |
-| `apps/engine`       | Order books, matching, account balances, and risk checks |
-| `apps/backend`      | HTTP API and authentication                              |
-| `apps/frontend`     | Trading terminal and market views                        |
-| `apps/ws`           | Live market and account updates                          |
-| `apps/binance-ws`   | External reference prices                                |
-| `apps/db-poller`    | Persist exchange events                                  |
-| `apps/db`           | Market data aggregation and retention                    |
-| `apps/market-maker` | Simulated liquidity for development                      |
-| `apps/tests`        | Workspace checks and integration tests                   |
-
-Shared tooling lives in `packages/typescript-config` and `packages/eslint-config`. The Prisma schema and versioned SQL migrations live in `packages/prisma-db/prisma`. Commit dependency changes together with `bun.lock`.
-
-## Redis streams
-
-Use one `ExchangeStreams` instance per reading loop. Each has a dedicated blocking connection and a separate writer. Orders, prices and funding share `meridian:<environment>:commands`. Read from `0-0` on cold start and advance the cursor only after successful handling. The events stream contains one validated batch per command. Treat an entire batch as internal data, which may include multiple accounts.
-
-Retry an unknown outcome with the identical command ID, correlation ID and payload. A matching retry reuses the original stream entry and result. A changed payload conflicts. Transport failures can also leave an unknown outcome. Use different consumer groups for independent downstream jobs. Commit each batch before acknowledgement, and scan pending work with `reclaim` until its cursor returns to `0-0`.
-
-There is no automatic trimming. Keep commands until covered by a verified snapshot and all replay readers. Keep outputs until all required consumers have committed them, including pending deliveries. Keep deduplication records across the full retry and replay windows. This grows memory until retention and snapshots are implemented.
-
-Run `TEST_REDIS=1 bun run test packages/redis` against a disposable Redis 7 instance. Tests use unique namespaces and leave stream records for inspection. Set `MERIDIAN_REDIS_PORT` to select its local port.
-
-## Engine process
-
-Start Redis with `bun run infra:up`, then run `bun run --cwd apps/engine serve`. Run one engine per environment. Send SIGUSR2 for the applied stream cursor and counters, SIGTERM or SIGINT for a graceful stop.
-
-The engine processes one input at a time, remembers its first processing timestamp in Redis and publishes a deterministic event batch before advancing. It replays from the beginning on restart. Keep the full input, timestamps and retry records together. Until versioned snapshots exist, use an isolated environment for incompatible behavior changes. A failed publish or conflicting replay stops the process. Investigate before restarting.
-
-## Paper collateral
-
-The engine initializes account balances at zero. Its internal `demo.credit` command is enabled only in development and test environments. Use a fresh command ID for each intended credit and repeat the original command on retry. Redis producers must be trusted.
-
-The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals and outstanding holds. Database projection and position closing are later stages.
-
-## Market depth
-
-Each market has separate ordered bid and ask trees. Prices are bigint fixed-point units, bids descend and asks ascend. Resting orders keep FIFO priority at each price, even after partial fills. Every successful mutation returns the next per-market sequence and **absolute** level quantity. Zero removes a level. Replace local depth with a fresh snapshot after any gap. Build a match plan before changing a book during traversal.
-
-## Matching behavior
-
-- Send version 1 commands through `ExchangeStreams.request`. Supply a unique command ID and correlation ID, Unix milliseconds for receipt and expiry, and a stable client order ID. The returned batch is for internal consumers. Never forward it wholesale to a trader.
-- A limit order trades at resting prices in price-time order, then rests any eligible remainder. Market orders use the latest mark (at most five seconds old) as the slippage reference. The bound is inclusive. A market order never rests. No eligible liquidity rejects the request, and a partially executed market order cancels the unmatched remainder.
-- An order that reaches its own account stops there. Earlier trades stand and the residual is cancelled. A cancellation requires the original account and market. An unknown or unauthorized cancellation returns the same error.
-- The engine validates seed tick, lot and leverage limits, plans executions and reserves collateral before mutating the book. It rounds cumulative margin once per order and consumes only the difference on each fill. Filled margin stays in the position bucket until position management is implemented.
-- Run `bun run --cwd apps/engine benchmark` for 5,000 paired resting and crossing limit orders. This includes in-memory validation, accounting, matching and event creation. It excludes Redis, HTTP, network and database latency.
-
-To test the built engine against a **disposable local Redis instance** on port 56381, run the following from the repository root. This writes test and production namespace fixtures to that instance.
-
-```sh
-bun run build
-TEST_REDIS=1 MERIDIAN_REDIS_PORT=56381 bun run --cwd apps/engine scripts/check-runtime.ts
-```
+</details>
