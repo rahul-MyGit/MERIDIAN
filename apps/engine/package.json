@@ -5,10 +5,15 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "build": "bun build src/index.ts --target=bun --outdir=dist",
-    "start": "bun dist/index.js"
+    "start": "bun dist/index.js",
+    "serve": "bun src/index.ts"
   },
   "dependencies": {
     "@meridian/config": "workspace:*",
-    "@meridian/logger": "workspace:*"
+    "@meridian/logger": "workspace:*",
+    "@meridian/redis": "workspace:*",
+    "@meridian/shared-types": "workspace:*",
+    "@meridian/types": "workspace:*",
+    "@meridian/math": "workspace:*"
   }
 }

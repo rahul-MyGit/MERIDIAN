@@ -59,6 +59,7 @@ const event = z.strictObject({
 });
 
 export const engineEvent = z.discriminatedUnion("type", [
+    event.extend({ type: z.literal("price.updated"), data: priceUpdate }),
     event.extend({ type: z.literal("order.updated"), data: order }),
     event.extend({ type: z.literal("trade.executed"), data: fill }),
     event.extend({ type: z.literal("position.updated"), data: position }),

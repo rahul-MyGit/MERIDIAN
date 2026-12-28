@@ -7,7 +7,15 @@
       "outputs": ["dist/**"],
       "env": ["NODE_ENV"]
     },
-    "dev": { "cache": false, "persistent": true, "passThroughEnv": ["NODE_ENV", "LOG_LEVEL"] },
-    "start": { "dependsOn": ["build"], "cache": false, "passThroughEnv": ["NODE_ENV", "LOG_LEVEL"] }
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["NODE_ENV", "LOG_LEVEL", "MERIDIAN_REDIS_PORT"]
+    },
+    "start": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": ["NODE_ENV", "LOG_LEVEL", "MERIDIAN_REDIS_PORT"]
+    }
   }
 }

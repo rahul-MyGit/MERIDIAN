@@ -1,0 +1,87 @@
+import {
+    engineCommand,
+    engineEvent,
+    type EngineCommand,
+    type EngineEvent,
+} from "@meridian/shared-types";
+import type { MarketId } from "@meridian/types";
+import { parseDecimal } from "@meridian/math";
+import { recordId, reject, type Change } from "./events";
+
+type Price = Extract<EngineCommand, { type: "price.update" }>["data"];
+
+export const markets = {
+    BTCUSD: { tick: parseDecimal("0.1"), lot: parseDecimal("0.001"), maxLeverage: 10 },
+    ETHUSD: { tick: parseDecimal("0.01"), lot: parseDecimal("0.01"), maxLeverage: 10 },
+    SOLUSD: { tick: parseDecimal("0.001"), lot: parseDecimal("0.1"), maxLeverage: 10 },
+} satisfies Record<MarketId, { tick: bigint; lot: bigint; maxLeverage: number }>;
+
+export class Engine {
+    private prices = new Map<MarketId, Price>();
+    private processed = new Map<string, { input: string; events: EngineEvent[] }>();
+    private eventSequence = 0;
+
+    get health() {
+        return {
+            commands: this.processed.size,
+            eventSequence: this.eventSequence,
+            markets: Object.keys(markets),
+        };
+    }
+
+    apply(input: EngineCommand, now: number): EngineEvent[] {
+        const command = engineCommand.parse(input);
+        const serialized = JSON.stringify(command);
+        const prior = this.processed.get(command.commandId);
+        if (prior) {
+            if (prior.input !== serialized) throw new Error("Conflicting command ID");
+            return structuredClone(prior.events);
+        }
+        if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("Invalid processing time");
+        const changes = this.dispatch(command, now);
+        const events = changes.map((change, index) =>
+            engineEvent.parse({
+                ...change,
+                version: 1,
+                commandId: command.commandId,
+                correlationId: command.correlationId,
+                eventId: recordId(command.commandId, "event/" + index),
+                occurredAt: now,
+                sequence: this.eventSequence + index + 1,
+            }),
+        );
+        this.eventSequence += events.length;
+        this.processed.set(command.commandId, { input: serialized, events });
+        return structuredClone(events);
+    }
+
+    private dispatch(command: EngineCommand, now: number): Change[] {
+        switch (command.type) {
+            case "price.update": {
+                const price = command.data;
+                const previous = this.prices.get(price.marketId);
+                if (
+                    price.sourceTime > now ||
+                    (previous && price.sourceTime <= previous.sourceTime)
+                ) {
+                    return reject("STALE_PRICE", "Price timestamp is out of order");
+                }
+                try {
+                    parseDecimal(price.markPrice);
+                    parseDecimal(price.indexPrice);
+                } catch {
+                    return reject("INVALID_REQUEST", "Unsupported price precision");
+                }
+                this.prices.set(price.marketId, price);
+                return [{ type: "price.updated", data: price }];
+            }
+            case "order.create":
+                if (now >= command.expiresAt) return reject("ORDER_EXPIRED", "Submission expired");
+                return reject("ENGINE_UNAVAILABLE", "Matching is disabled");
+            case "order.cancel":
+                return reject("ORDER_NOT_FOUND", "Order not found");
+            case "funding.settle":
+                return reject("ENGINE_UNAVAILABLE", "Funding is disabled");
+        }
+    }
+}
