@@ -2,9 +2,9 @@
 
 Meridian is a paper trading engine for perpetual futures built with TypeScript and Bun. Each trader uses one collateral balance across BTCUSD, ETHUSD and SOLUSD.
 
-![Orders, cancellations, mark prices and demo credits enter one Redis stream. One engine manages collateral and matches orders, then publishes events.](assets/readme/architecture.png)
+![Planned system design. Orders from the backend and mark prices share a Redis command stream. Engine events feed the API, WebSocket server and database worker.](assets/readme/overview.png)
 
-[Engine source](apps/engine/src) · [Matching rules](apps/engine/src/matching/plan.ts) · [Editable diagram](assets/readme/architecture.excalidraw)
+[Full-size diagram](assets/readme/overview.png) · [Excalidraw source](assets/readme/overview.excalidraw)
 
 ## Try a match
 
@@ -30,7 +30,13 @@ bun run --cwd apps/engine serve
 
 The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. The public API, trading interface, position management, PnL settlement, liquidations and funding are still in development.
 
-## Planned architecture
+## Current engine
+
+![Orders, cancellations, mark prices and demo credits enter one Redis stream. One engine manages collateral and matches orders, then publishes events.](assets/readme/architecture.png)
+
+[Engine source](apps/engine/src) · [Matching rules](apps/engine/src/matching/plan.ts) · [Editable diagram](assets/readme/architecture.excalidraw)
+
+## Scaling by market
 
 Today, one process handles every market. If a busy market needs its own engine, the proposed design keeps **one writer per account** and **one writer per order book**.
 
