@@ -146,3 +146,13 @@ The directories below reserve boundaries for the exchange as it grows.
 | `apps/tests`        | Workspace checks and integration tests                   |
 
 Shared tooling lives in `packages/typescript-config` and `packages/eslint-config`. The Prisma schema and versioned SQL migrations live in `packages/prisma-db/prisma`. Commit dependency changes together with `bun.lock`.
+
+## Redis streams
+
+Use one `ExchangeStreams` instance per reading loop. Each has a dedicated blocking connection and a separate writer. Orders, prices and funding share `meridian:<environment>:commands`. Read from `0-0` on cold start and advance the cursor only after successful handling. The events stream contains one validated batch per command. Treat an entire batch as internal data, which may include multiple accounts.
+
+Retry an unknown outcome with the identical command ID, correlation ID and payload. A matching retry reuses the original stream entry and result. A changed payload conflicts. Transport failures can also leave an unknown outcome. Use different consumer groups for independent downstream jobs. Commit each batch before acknowledgement, and scan pending work with `reclaim` until its cursor returns to `0-0`.
+
+There is no automatic trimming. Keep commands until covered by a verified snapshot and all replay readers. Keep outputs until all required consumers have committed them, including pending deliveries. Keep deduplication records across the full retry and replay windows. This grows memory until retention and snapshots are implemented.
+
+Run `TEST_REDIS=1 bun run test packages/redis` against a disposable Redis 7 instance. Tests use unique namespaces and leave stream records for inspection. Set `MERIDIAN_REDIS_PORT` to select its local port.
