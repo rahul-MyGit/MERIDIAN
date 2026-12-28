@@ -29,3 +29,6 @@ plans/
 .cursorignore
 .vscode/
 .idea/
+
+# Regenerated from the Prisma schema
+/packages/db/generated/

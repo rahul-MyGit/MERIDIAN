@@ -1,5 +1,10 @@
 {
   "name": "@meridian/db",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@prisma/adapter-pg": "7.8.0",
+    "@prisma/client": "7.8.0"
+  },
+  "exports": "./index.ts"
 }

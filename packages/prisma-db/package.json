@@ -6,7 +6,8 @@
     "prisma": "7.8.0"
   },
   "scripts": {
-    "migrate": "prisma migrate deploy"
+    "migrate": "prisma migrate deploy",
+    "generate": "prisma generate"
   },
   "exports": "./local.ts",
   "dependencies": {
