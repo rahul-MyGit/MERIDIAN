@@ -92,6 +92,24 @@ Engine commands, events, and WebSocket updates use schema version `1`. Times are
 
 Run `bun run test apps/tests/contracts.test.ts` to check the message examples and rejection cases. Set `LOG_LEVEL` to `debug`, `info` (default), `warn`, or `error` to filter the engine log.
 
+## Financial math
+
+`@meridian/math` uses 18 decimal places for prices, quantities and collateral. Convert contract strings with `parseDecimal` and `formatDecimal`. Inputs beyond 18 fractional digits are rejected. Use `serializeAmounts` on objects where every bigint represents a fixed-point amount. Keep raw step counts and sequence numbers separate.
+
+For linear USD contracts, pass integer leverage and maintenance rates in whole basis points. Margin calculations round up. Notional, weighted entry price and gross PnL round to the nearest unit with ties away from zero. PnL excludes fees and funding. Use the original fills for weighted averages to avoid accumulating rounding errors.
+
+```ts
+import { formatDecimal, initialMargin, parseDecimal, toSteps } from '@meridian/math';
+
+const price = parseDecimal('62500.50');
+const quantity = parseDecimal('0.01');
+toSteps(price, parseDecimal('0.10')); // 625005 ticks
+toSteps(quantity, parseDecimal('0.001')); // 10 lots
+formatDecimal(initialMargin({ price, quantity }, 5n)); // "125.001"
+```
+
+Run `bun run test packages/math` for precision, rounding and trading examples.
+
 ## Workspace layout
 
 The directories below reserve boundaries for the exchange as it grows.
