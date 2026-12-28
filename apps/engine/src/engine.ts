@@ -1,3 +1,4 @@
+import { AccountManager } from "./accounts";
 import {
     engineCommand,
     engineEvent,
@@ -17,6 +18,9 @@ export const markets = {
 } satisfies Record<MarketId, { tick: bigint; lot: bigint; maxLeverage: number }>;
 
 export class Engine {
+    private readonly accounts = new AccountManager();
+    constructor(private readonly allowDemoCredits = false) {}
+
     private prices = new Map<MarketId, Price>();
     private processed = new Map<string, { input: string; events: EngineEvent[] }>();
     private eventSequence = 0;
@@ -57,6 +61,21 @@ export class Engine {
 
     private dispatch(command: EngineCommand, now: number): Change[] {
         switch (command.type) {
+            case "demo.credit": {
+                if (!this.allowDemoCredits) return reject("UNAUTHORIZED", "Demo credits disabled");
+                try {
+                    this.accounts.creditDemo(
+                        command.accountId,
+                        command.commandId,
+                        parseDecimal(command.data.amount),
+                    );
+                } catch (error) {
+                    if (error instanceof RangeError)
+                        return reject("INVALID_REQUEST", "Invalid demo amount");
+                    throw error;
+                }
+                return [{ type: "balance.updated", data: this.accounts.read(command.accountId) }];
+            }
             case "price.update": {
                 const price = command.data;
                 const previous = this.prices.get(price.marketId);
