@@ -4,7 +4,7 @@ Meridian is a paper trading engine for perpetual futures built with TypeScript a
 
 ![Planned system design. Orders from the backend and mark prices share a Redis command stream. Engine events feed the API, WebSocket server and database worker.](assets/readme/overview.png)
 
-[Full-size diagram](assets/readme/overview.png) · [Excalidraw source](assets/readme/overview.excalidraw)
+[Full-size diagram](assets/readme/overview.png)
 
 ## Try a match
 
@@ -34,7 +34,7 @@ The engine accepts internal Redis commands for demo credits, mark prices, limit 
 
 ![Orders, cancellations, mark prices and demo credits enter one Redis stream. One engine manages collateral and matches orders, then publishes events.](assets/readme/architecture.png)
 
-[Engine source](apps/engine/src) · [Matching rules](apps/engine/src/matching/plan.ts) · [Editable diagram](assets/readme/architecture.excalidraw)
+[Engine source](apps/engine/src) · [Matching rules](apps/engine/src/matching/plan.ts)
 
 ## Scaling by market
 
@@ -42,7 +42,7 @@ Today, one process handles every market. If a busy market needs its own engine, 
 
 ![Planned limit order flow. The account engine rejects orders or reserves collateral. Each market engine reads orders and prices in sequence, checks approvals and reports results to the account engine.](assets/readme/future.png)
 
-[Open full size](assets/readme/future.png) · [Editable Excalidraw file](assets/readme/future.excalidraw)
+[Open full size](assets/readme/future.png)
 
 Suppose a trader has **$100** and submits BTC and ETH orders at the same time. If BTC reserves $80 first, only $20 remains. The account engine rejects an ETH order that needs $70 before it reaches the ETH book.
 
