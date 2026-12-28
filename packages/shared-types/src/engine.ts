@@ -6,6 +6,7 @@ import {
     order,
     position,
     priceUpdate,
+    positiveAmount,
     reservation,
     timestamp,
 } from "@meridian/types";
@@ -23,6 +24,11 @@ const metadata = {
 const commandBase = z.strictObject({ ...metadata, receivedAt: timestamp });
 export const engineCommand = z
     .discriminatedUnion("type", [
+        commandBase.extend({
+            type: z.literal("demo.credit"),
+            accountId: id,
+            data: z.strictObject({ amount: positiveAmount }),
+        }),
         commandBase.extend({
             type: z.literal("order.create"),
             accountId: id,

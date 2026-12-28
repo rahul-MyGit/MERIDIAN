@@ -2,11 +2,16 @@ import { ExchangeStreams } from "@meridian/redis";
 import { Engine } from "./engine";
 
 export class EngineRunner {
-    private readonly engine = new Engine();
+    private readonly engine: Engine;
     private cursor = "0-0";
     private state: "idle" | "running" | "stopped" | "failed" = "idle";
 
-    constructor(private readonly streams = new ExchangeStreams()) {}
+    constructor(
+        private readonly streams = new ExchangeStreams(),
+        allowDemoCredits = false,
+    ) {
+        this.engine = new Engine(allowDemoCredits);
+    }
 
     get health() {
         return { state: this.state, cursor: this.cursor, ...this.engine.health };

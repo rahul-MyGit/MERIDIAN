@@ -162,3 +162,9 @@ Run `TEST_REDIS=1 bun run test packages/redis` against a disposable Redis 7 inst
 Start Redis with `bun run infra:up`, then run `bun run --cwd apps/engine serve`. Run one engine per environment. Send SIGUSR2 for the applied stream cursor and counters, SIGTERM or SIGINT for a graceful stop.
 
 The engine processes one input at a time, remembers its first processing timestamp in Redis and publishes a deterministic event batch before advancing. It replays from the beginning on restart. Keep the full input, timestamps and retry records together. Until versioned snapshots exist, use an isolated environment for incompatible behavior changes. A failed publish or conflicting replay stops the process. Investigate before restarting.
+
+## Paper collateral
+
+The engine initializes account balances at zero. Its internal `demo.credit` command is enabled only in development and test environments. Use a fresh command ID for each intended credit and repeat the original command on retry. Redis producers must be trusted.
+
+The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals and outstanding holds. Database projection and position closing are later stages.
