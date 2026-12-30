@@ -79,6 +79,14 @@ function setup() {
         },
         1,
     );
+    engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "ETHUSD", markPrice: "100", indexPrice: "100", sourceTime: 1 },
+        },
+        1,
+    );
     return engine;
 }
 
@@ -236,13 +244,21 @@ it.skipIf(!process.env.TEST_REDIS)(
         const bid = limit(buyer, "buy", "101");
         ask.expiresAt = bid.expiresAt = Date.now() + 60000;
         try {
-            for (const input of [credit(seller), credit(buyer), ask, bid]) await api.submit(input);
+            const now = Date.now();
+            const mark: EngineCommand = {
+                ...headers(),
+                receivedAt: now,
+                type: "price.update",
+                data: { marketId: "BTCUSD", markPrice: "100", indexPrice: "100", sourceTime: now },
+            };
+            for (const input of [credit(seller), credit(buyer), mark, ask, bid])
+                await api.submit(input);
             for (let attempt = 0; attempt < 2; attempt++) {
                 const controller = new AbortController();
                 const runner = new EngineRunner(new ExchangeStreams(namespace), true);
                 const task = runner.run(controller.signal);
                 try {
-                    await expect.poll(() => runner.health.commands).toBe(4);
+                    await expect.poll(() => runner.health.commands).toBe(5);
                     const response = await api.request(bid);
                     expect(trades(response)).toHaveLength(1);
                     expect(finalOrder(response).status).toBe("filled");
@@ -252,7 +268,7 @@ it.skipIf(!process.env.TEST_REDIS)(
                 }
             }
             await api.createGroup("audit");
-            expect(await api.readEvents("audit", "reader")).toHaveLength(4);
+            expect(await api.readEvents("audit", "reader")).toHaveLength(5);
         } finally {
             api.close();
         }
@@ -495,4 +511,147 @@ it("rejects delayed prices and queued market orders until a fresh mark arrives",
     );
     expect(engine.apply(delayed, 6003)[0]?.data).toMatchObject({ code: "STALE_PRICE" });
     expect(trades(engine.apply(market(buyer, "buy", "1"), 6004))).toHaveLength(1);
+});
+
+function updateMark(engine: Engine, price: string, now: number) {
+    engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: price, indexPrice: price, sourceTime: now },
+        },
+        now,
+    );
+}
+
+it("uses isolated equity and the first unsafe tick on both sides", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "1", 10), 2);
+    engine.apply(limit(buyer, "buy", "100", "1", 10), 3);
+    expect(engine.risk(buyer, "BTCUSD")).toEqual({
+        equity: "10",
+        maintenanceMargin: "0.5",
+        liquidationPrice: "90.4",
+        bankruptcyPrice: "90",
+        unsafe: false,
+    });
+    expect(engine.risk(seller, "BTCUSD")).toMatchObject({
+        liquidationPrice: "109.5",
+        bankruptcyPrice: "110",
+        unsafe: false,
+    });
+    updateMark(engine, "109.4", 4);
+    expect(engine.risk(seller, "BTCUSD")?.unsafe).toBe(false);
+    updateMark(engine, "109.5", 5);
+    expect(engine.risk(seller, "BTCUSD")?.unsafe).toBe(true);
+    updateMark(engine, "90.5", 6);
+    expect(engine.risk(buyer, "BTCUSD")?.unsafe).toBe(false);
+    updateMark(engine, "90.4", 7);
+    expect(engine.risk(buyer, "BTCUSD")).toMatchObject({ unsafe: true, equity: "0.4" });
+    expect(engine.apply(limit(buyer, "buy", "90"), 8)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    engine.apply(limit(other, "buy", "90.4"), 9);
+    expect(trades(engine.apply(limit(buyer, "sell", "90.4"), 10))).toHaveLength(1);
+    expect(engine.risk(buyer, "BTCUSD")).toBeUndefined();
+    expect(engine.balance(buyer).available).toBe("990.4");
+    engine.reconcile();
+});
+
+it("never funds an isolated loss from spare wallet collateral", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "1", 10), 2);
+    engine.apply(limit(buyer, "buy", "100", "1", 10), 3);
+    engine.apply(limit(other, "buy", "89"), 4);
+    const before = engine.balance(buyer);
+    expect(engine.apply(limit(buyer, "sell", "89"), 5)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    expect(engine.balance(buyer)).toEqual(before);
+    expect(engine.depth("BTCUSD").bids).toHaveLength(1);
+    engine.reconcile();
+});
+
+it("requires fresh marks even for limits but always permits owner cancellation", () => {
+    const engine = setup();
+    const order = limit(buyer, "buy", "100");
+    order.data.marketId = "SOLUSD";
+    expect(engine.apply(order, 2)[0]?.data).toMatchObject({ code: "STALE_PRICE" });
+    const resting = finalOrder(engine.apply(limit(buyer, "buy", "100"), 5001));
+    expect(engine.apply(limit(seller, "sell", "100"), 5002)[0]?.data).toMatchObject({
+        code: "STALE_PRICE",
+    });
+    expect(finalOrder(engine.apply(cancel(buyer, resting.orderId), 5003)).status).toBe("cancelled");
+    expect(engine.balance(buyer).available).toBe("1000");
+    engine.reconcile();
+});
+
+it("caps cumulative resting and filled exposure and frees capacity on cancellation", () => {
+    const engine = setup();
+    for (const id of [buyer, seller]) engine.apply(credit(id, "4000000"), 2);
+    updateMark(engine, "20000", 3);
+    const first = finalOrder(engine.apply(limit(buyer, "buy", "20000", "50"), 4));
+    const second = finalOrder(engine.apply(limit(buyer, "buy", "20000", "50"), 5));
+    expect(first.status).toBe("open");
+    expect(engine.apply(limit(buyer, "buy", "20000", "0.001"), 6)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    engine.apply(limit(seller, "sell", "20000", "25"), 7);
+    expect(engine.apply(limit(buyer, "buy", "20000", "0.001"), 8)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    engine.apply(cancel(buyer, second.orderId), 9);
+    expect(finalOrder(engine.apply(limit(buyer, "buy", "20000", "50"), 10)).status).toBe("open");
+    engine.reconcile();
+});
+
+it("checks order size and actual execution notional before a sweep", () => {
+    const engine = setup();
+    for (const id of [buyer, seller]) engine.apply(credit(id, "4000000"), 2);
+    updateMark(engine, "10000", 3);
+    for (const request of [
+        limit(buyer, "buy", "10000", "100.001"),
+        limit(buyer, "buy", "10000.1", "100"),
+    ]) {
+        expect(engine.apply(request, 4)[0]?.data).toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    engine.apply(limit(buyer, "buy", "10001", "50"), 5);
+    engine.apply(limit(buyer, "buy", "10000", "50"), 6);
+    expect(engine.apply(limit(seller, "sell", "10000", "100"), 7)[0]?.data).toMatchObject({
+        code: "INVALID_REQUEST",
+    });
+    expect(engine.depth("BTCUSD").bids).toHaveLength(2);
+    engine.reconcile();
+});
+
+it("rechecks resting maker risk after a price move and preserves the book on rejection", () => {
+    const engine = setup();
+    const resting = finalOrder(engine.apply(limit(seller, "sell", "100", "1", 10), 2));
+    updateMark(engine, "110", 3);
+    const before = engine.balance(seller);
+    const result = engine.apply(limit(buyer, "buy", "100"), 4);
+    expect(result[0]?.data).toMatchObject({ code: "INSUFFICIENT_MARGIN" });
+    expect(engine.position(buyer, "BTCUSD")).toBeUndefined();
+    expect(engine.balance(seller)).toEqual(before);
+    expect(engine.depth("BTCUSD").asks).toHaveLength(1);
+    engine.apply(cancel(seller, resting.orderId), 5);
+    expect(engine.balance(seller).available).toBe("1000");
+    engine.reconcile();
+});
+
+it("uses the maintenance bracket at the trigger price across tier boundaries", () => {
+    const engine = setup();
+    for (const id of [buyer, seller]) engine.apply(credit(id, "10000"), 2);
+    updateMark(engine, "51000", 3);
+    engine.apply(limit(seller, "sell", "51000", "1", 10), 4);
+    engine.apply(limit(buyer, "buy", "51000", "1", 10), 5);
+    expect(engine.risk(buyer, "BTCUSD")).toMatchObject({
+        maintenanceMargin: "260",
+        liquidationPrice: "46130.6",
+        bankruptcyPrice: "45900",
+    });
+    updateMark(engine, "46130.7", 6);
+    expect(engine.risk(buyer, "BTCUSD")?.unsafe).toBe(false);
+    updateMark(engine, "46130.6", 7);
+    expect(engine.risk(buyer, "BTCUSD")?.unsafe).toBe(true);
 });

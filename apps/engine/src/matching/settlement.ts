@@ -1,3 +1,4 @@
+import { checkFill } from "../risk";
 import { divide, scale } from "@meridian/math";
 import type { MarketId, Order } from "@meridian/types";
 import type { AccountManager } from "../accounts";
@@ -26,6 +27,7 @@ type Settlement = ReturnType<SettlementPlan["fill"]>;
 // A sweep can hit several resting orders from the same account. Stage all
 // changes so a later loss cannot leave the first fills committed.
 export class SettlementPlan {
+    violation: string | undefined;
     private readonly projected = new Map<string, Projection>();
     private readonly steps: { accountId: string; availableChange: bigint; pnl: bigint }[] = [];
     private readonly costs = new Map<string, bigint>();
@@ -33,7 +35,7 @@ export class SettlementPlan {
     constructor(
         private readonly positions: PositionManager,
         private readonly marketId: MarketId,
-        private readonly mark?: bigint,
+        private readonly mark: bigint,
     ) {}
 
     fill(party: Party, price: bigint, quantity: bigint, makerCost?: bigint) {
@@ -54,6 +56,7 @@ export class SettlementPlan {
             opening,
             this.mark,
         );
+        this.violation ??= checkFill(current, result.next, this.mark, result.released, result.pnl);
         const released = result.released + consumed - opening;
         this.costs.set(orderId, cost);
         const projection = {
@@ -81,7 +84,7 @@ export class SettlementPlan {
         const prior = this.projected.get(party.accountId);
         const current = prior ? prior.next : this.positions.get(party.accountId, this.marketId);
         const closed = closingQuantity(current, party.side, quantity);
-        if (!closed) return true;
+
         const cost = this.cost(party.orderId);
         const opening = hold - margin(cost + closed * price, party.leverage);
         const result = planPosition(
@@ -90,6 +93,7 @@ export class SettlementPlan {
             opening,
             this.mark,
         );
+        this.violation ??= checkFill(current, result.next, this.mark, result.released, result.pnl);
         const retained = margin(cost, party.leverage) + opening;
         return accounts.canSettle(
             party.accountId,
