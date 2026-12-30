@@ -1,4 +1,4 @@
-import { divide, formatDecimal, notional, scale } from "@meridian/math";
+import { divide, formatDecimal, notional } from "@meridian/math";
 import { position, type MarketId, type Order, type Position } from "@meridian/types";
 import type { Change } from "./events";
 
