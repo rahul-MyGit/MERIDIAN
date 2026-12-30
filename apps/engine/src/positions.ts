@@ -8,6 +8,8 @@ interface OpenPosition {
     direction: Position["direction"];
     quantity: bigint;
     cost: bigint;
+    entryCost: bigint;
+    entryQuantity: bigint;
     margin: bigint;
     realized: bigint;
 }
@@ -20,7 +22,7 @@ function snapshot(state: OpenPosition, mark?: bigint): Position {
         marketId,
         direction,
         quantity: formatDecimal(quantity),
-        entryPrice: formatDecimal(divide(cost * scale, quantity, "nearest")),
+        entryPrice: formatDecimal(divide(state.entryCost, state.entryQuantity, "nearest")),
         margin: formatDecimal(margin),
         realizedPnl: formatDecimal(realized),
         unrealizedPnl: formatDecimal(direction === "long" ? change : -change),
@@ -78,11 +80,19 @@ export function planPosition(
     }
     const opened = quantity - closed;
     if (opened) {
+        // Keep the average unchanged through reductions. Reweight only
+        // when adding size, before rounding the displayed entry price.
+        const retainedCost = next
+            ? divide(next.entryCost * next.quantity, next.entryQuantity, "nearest")
+            : 0n;
+        const size = (next?.quantity ?? 0n) + opened;
         next = {
             accountId,
             marketId,
             direction: side === "buy" ? "long" : "short",
-            quantity: (next?.quantity ?? 0n) + opened,
+            quantity: size,
+            entryCost: retainedCost + price * opened,
+            entryQuantity: size,
             cost: (next?.cost ?? 0n) + notional({ price, quantity: opened }),
             margin: (next?.margin ?? 0n) + openingMargin,
             realized: next?.realized ?? 0n,

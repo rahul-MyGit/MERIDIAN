@@ -82,7 +82,7 @@ The account owner serializes reservations across markets. Fills move collateral 
 
 ### Positions and PnL
 
-Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book.
+Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. If a resting trader loses collateral after placement, that order can block matching until the trader cancels it or adds collateral.
 
 A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Unrealized PnL is zero until the first mark arrives. Fees, funding and liquidation are pending.
 

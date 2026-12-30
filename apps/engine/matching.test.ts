@@ -415,3 +415,30 @@ it("rejects an insolvent sweep without settling earlier fills or consuming holds
     expect(engine.position(buyer, "BTCUSD")?.quantity).toBe("100");
     engine.reconcile();
 });
+
+it("preserves fractional entry through reductions and settles the final rounding remainder", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "0.001"), 2);
+    engine.apply(limit(seller, "sell", "101", "0.002"), 3);
+    engine.apply(limit(buyer, "buy", "101", "0.003"), 4);
+    const entry = "100.666666666666666667";
+    expect(engine.position(buyer, "BTCUSD")?.entryPrice).toBe(entry);
+    engine.apply(limit(other, "buy", "101", "0.003"), 5);
+    engine.apply(limit(buyer, "sell", "101", "0.001"), 6);
+    expect(engine.position(buyer, "BTCUSD")?.entryPrice).toBe(entry);
+    const closed = engine.apply(limit(buyer, "sell", "101", "0.002"), 7);
+    expect(positionUpdates(closed, buyer)[0]?.realizedPnl).toBe("0.001");
+    expect(engine.balance(buyer).available).toBe("1000.001");
+    engine.reconcile();
+});
+
+it("rejects a resting bid that could not cover the short loss at its limit", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "10", 10), 2);
+    engine.apply(limit(buyer, "buy", "100", "10", 10), 3);
+    const result = engine.apply(limit(seller, "buy", "300", "10", 10), 4);
+    expect(result[0]?.data).toMatchObject({ code: "INSUFFICIENT_MARGIN" });
+    expect(engine.depth("BTCUSD").bids).toEqual([]);
+    expect(engine.balance(seller)).toMatchObject({ available: "900", reserved: "0" });
+    engine.reconcile();
+});

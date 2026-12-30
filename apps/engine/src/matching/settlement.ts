@@ -75,6 +75,29 @@ export class SettlementPlan {
         };
     }
 
+    // Check the residual as if it filled at its limit immediately. Its hold
+    // is still reserved in full because the account can change before execution.
+    canRest(accounts: AccountManager, party: Party, price: bigint, quantity: bigint, hold: bigint) {
+        const prior = this.projected.get(party.accountId);
+        const current = prior ? prior.next : this.positions.get(party.accountId, this.marketId);
+        const closed = closingQuantity(current, party.side, quantity);
+        if (!closed) return true;
+        const cost = this.cost(party.orderId);
+        const opening = hold - margin(cost + closed * price, party.leverage);
+        const result = planPosition(
+            current,
+            { ...party, marketId: this.marketId, price, quantity },
+            opening,
+            this.mark,
+        );
+        const retained = margin(cost, party.leverage) + opening;
+        return accounts.canSettle(
+            party.accountId,
+            (prior?.availableChange ?? 0n) + result.released + result.pnl - retained,
+            (prior?.pnl ?? 0n) + result.pnl,
+        );
+    }
+
     cost(orderId: string) {
         return this.costs.get(orderId) ?? 0n;
     }

@@ -92,6 +92,7 @@ export class MatchingEngine {
         );
         const taker = { accountId, orderId, leverage, side: data.side };
         const matches = [];
+        let hold: bigint;
         try {
             for (const match of plan.matches) {
                 const { maker, quantity } = match;
@@ -106,12 +107,19 @@ export class MatchingEngine {
                     takerFill: settlement.fill(taker, maker.price, quantity),
                 });
             }
+            const totalCost =
+                settlement.cost(orderId) + (plan.rest ? plan.remaining * reference : 0n);
+            hold = margin(totalCost, leverage);
+            if (
+                plan.rest &&
+                !settlement.canRest(this.accounts, taker, reference, plan.remaining, hold)
+            ) {
+                return reject("INSUFFICIENT_MARGIN", "Cannot cover loss at limit price");
+            }
         } catch (error) {
             if (error instanceof RangeError) return reject("INVALID_REQUEST", error.message);
             throw error;
         }
-        const totalCost = settlement.cost(orderId) + (plan.rest ? plan.remaining * reference : 0n);
-        const hold = margin(totalCost, leverage);
         const holds = this.accounts.reservations;
         if (
             !settlement.canSettle(this.accounts, accountId, hold) ||
