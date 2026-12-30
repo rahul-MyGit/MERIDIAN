@@ -21,7 +21,7 @@ it("replays deterministically and rejects conflicting retries", () => {
     expect(engine.apply(price, 20)).toEqual(events);
     expect(() => engine.apply({ ...price, receivedAt: 2 }, 20)).toThrow("Conflicting");
     expect(engine.apply({ ...price, commandId: createId() }, 3)[0]).toMatchObject({
-        sequence: 2,
+        sequence: 3,
         data: { code: "STALE_PRICE" },
     });
     expect(engine.health.commands).toBe(2);
@@ -53,14 +53,15 @@ it.skipIf(!process.env.TEST_REDIS)("restarts without duplicating output", async 
     const namespace = createId();
     const api = new ExchangeStreams(namespace);
     try {
-        const id = await api.submit(price);
+        const input = { ...price, data: { ...price.data, sourceTime: Date.now() } };
+        const id = await api.submit(input);
         for (let attempt = 0; attempt < 2; attempt++) {
             const controller = new AbortController();
             const runner = new EngineRunner(new ExchangeStreams(namespace));
             const task = runner.run(controller.signal);
             try {
                 await expect.poll(() => runner.health.cursor).toBe(id);
-                expect((await api.request(price))[0]?.type).toBe("price.updated");
+                expect((await api.request(input))[0]?.type).toBe("price.updated");
             } finally {
                 controller.abort();
                 await task;

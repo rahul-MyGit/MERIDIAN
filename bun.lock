@@ -23,6 +23,14 @@
     },
     "apps/binance-ws": {
       "name": "@meridian/binance-ws",
+      "dependencies": {
+        "@meridian/config": "workspace:*",
+        "@meridian/logger": "workspace:*",
+        "@meridian/redis": "workspace:*",
+        "@meridian/shared-types": "workspace:*",
+        "@meridian/types": "workspace:*",
+        "zod": "4.4.3",
+      },
     },
     "apps/db": {
       "name": "@meridian/db-worker",

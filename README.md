@@ -30,6 +30,31 @@ bun run --cwd apps/engine serve
 
 The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. The public API, trading interface, liquidations and funding are still in development.
 
+### Start a price feed
+
+Run one feed per environment in a second terminal. The default is off.
+
+```sh
+MERIDIAN_FEED=binance bun run --cwd apps/binance-ws serve
+```
+
+For offline testing, use fixed prices instead. Simulation is disabled in production.
+
+```sh
+MERIDIAN_FEED=simulated MERIDIAN_SIM_BTCUSD=62500 bun run --cwd apps/binance-ws serve
+```
+
+<details>
+<summary>Price sources, freshness and ticker events</summary>
+
+The live feed uses Binance USDⓈ-M Futures BTCUSDT, ETHUSDT and SOLUSDT as reference prices for the corresponding paper USD markets. It assumes USDT parity with USD. Mark and index prices arrive together every second. The simulator uses the same price for both. Override `MERIDIAN_SIM_BTCUSD`, `MERIDIAN_SIM_ETHUSD` and `MERIDIAN_SIM_SOLUSD` (defaults 60000, 3000 and 150). Set `MERIDIAN_SIM_INTERVAL_MS` from 100 to 5000 (default 1000).
+
+Orders and prices enter the same Redis command stream. The engine rejects future, duplicate, out-of-order and older-than-five-second prices. If any market stalls, the feed reconnects with delays from 500 ms to 30 seconds. Keep the feed and Redis clocks synchronized. After an outage, a fresh price allows new market orders. Retrying an earlier command returns its original result.
+
+Each accepted price and each internal trade emits `ticker.updated`. The mark and index retain their source timestamp. Only a fill changes the last trade price and time. Missing values are null. Use an isolated Redis environment on upgrade because ticker events change replay output.
+
+</details>
+
 ## Current engine
 
 ![Orders, cancellations, mark prices and demo credits enter one Redis stream. One engine manages collateral and matches orders, then publishes events.](assets/readme/architecture.png)

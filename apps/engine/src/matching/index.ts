@@ -2,7 +2,7 @@ import { margin, SettlementPlan } from "./settlement";
 import type { PositionManager } from "../positions";
 import { formatDecimal, parseDecimal } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
-import type { Order } from "@meridian/types";
+import { maxPriceAgeMs, type Order } from "@meridian/types";
 import type { AccountManager } from "../accounts";
 import { recordId, reject, type Change } from "../events";
 import type { OrderBook, RestingOrder } from "../orderbook";
@@ -72,7 +72,7 @@ export class MatchingEngine {
         const { limit, quantity } = terms;
         let reference = limit;
         if (reference === undefined) {
-            if (!price || now - price.sourceTime > 5000 || price.sourceTime > now)
+            if (!price || now - price.sourceTime > maxPriceAgeMs || price.sourceTime > now)
                 return reject("STALE_PRICE", "Fresh mark required for market order");
             reference = parseDecimal(price.markPrice);
         }
