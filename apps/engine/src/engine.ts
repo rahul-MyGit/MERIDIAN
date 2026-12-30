@@ -1,3 +1,4 @@
+import { PositionManager } from "./positions";
 import { MatchingEngine } from "./matching";
 import { OrderBook } from "./orderbook";
 import { marketId } from "@meridian/types";
@@ -28,14 +29,20 @@ export class Engine {
     }
 
     private readonly accounts = new AccountManager();
-    private readonly matching = new MatchingEngine(this.accounts);
+    private readonly positions = new PositionManager();
+    private readonly matching = new MatchingEngine(this.accounts, this.positions);
+
+    position(accountId: string, marketId: MarketId) {
+        const price = this.prices.get(marketId);
+        return this.positions.read(accountId, marketId, price && parseDecimal(price.markPrice));
+    }
 
     balance(accountId: string) {
         return this.accounts.read(accountId);
     }
 
     reconcile() {
-        return this.accounts.reconcile();
+        return this.accounts.reconcile(this.positions.margins());
     }
 
     constructor(private readonly allowDemoCredits = false) {}
@@ -105,13 +112,15 @@ export class Engine {
                     return reject("STALE_PRICE", "Price timestamp is out of order");
                 }
                 try {
-                    parseDecimal(price.markPrice);
+                    const mark = parseDecimal(price.markPrice);
                     parseDecimal(price.indexPrice);
-                } catch {
-                    return reject("INVALID_REQUEST", "Unsupported price precision");
+                    const updates = this.positions.revalue(price.marketId, mark);
+                    this.prices.set(price.marketId, price);
+                    return [{ type: "price.updated", data: price }, ...updates];
+                } catch (error) {
+                    if (!(error instanceof RangeError)) throw error;
+                    return reject("INVALID_REQUEST", "Unsupported price or PnL precision");
                 }
-                this.prices.set(price.marketId, price);
-                return [{ type: "price.updated", data: price }];
             }
             case "order.create":
                 if (now >= command.expiresAt) return reject("ORDER_EXPIRED", "Submission expired");

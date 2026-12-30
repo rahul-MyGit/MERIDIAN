@@ -1,4 +1,6 @@
-import { divide, formatDecimal, parseDecimal, scale } from "@meridian/math";
+import { margin, SettlementPlan } from "./settlement";
+import type { PositionManager } from "../positions";
+import { formatDecimal, parseDecimal } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
 import type { Order } from "@meridian/types";
 import type { AccountManager } from "../accounts";
@@ -10,10 +12,6 @@ type Create = Extract<EngineCommand, { type: "order.create" }>;
 type Cancel = Extract<EngineCommand, { type: "order.cancel" }>;
 type Price = Extract<EngineCommand, { type: "price.update" }>["data"];
 type DepthChange = ReturnType<OrderBook["reduce"]>;
-
-function margin(cost: bigint, leverage: number) {
-    return divide(cost, scale * BigInt(leverage), "ceil");
-}
 
 function orderUpdate(order: RestingOrder, status: Order["status"]): Change {
     const { remaining, quantity, price, ...fields } = order;
@@ -47,7 +45,10 @@ export class MatchingEngine {
     // fills made before the residual became a resting maker.
     private readonly filledCost = new Map<string, bigint>();
 
-    constructor(private readonly accounts: AccountManager) {}
+    constructor(
+        private readonly accounts: AccountManager,
+        private readonly positions: PositionManager,
+    ) {}
 
     create(
         command: Create,
@@ -84,21 +85,50 @@ export class MatchingEngine {
         }
 
         const orderId = recordId(commandId, "order");
-        const totalCost = plan.cost + (plan.rest ? plan.remaining * reference : 0n);
+        const settlement = new SettlementPlan(
+            this.positions,
+            marketId,
+            price && parseDecimal(price.markPrice),
+        );
+        const taker = { accountId, orderId, leverage, side: data.side };
+        const matches = [];
+        try {
+            for (const match of plan.matches) {
+                const { maker, quantity } = match;
+                matches.push({
+                    ...match,
+                    makerFill: settlement.fill(
+                        maker,
+                        maker.price,
+                        quantity,
+                        this.filledCost.get(maker.orderId) ?? 0n,
+                    ),
+                    takerFill: settlement.fill(taker, maker.price, quantity),
+                });
+            }
+        } catch (error) {
+            if (error instanceof RangeError) return reject("INVALID_REQUEST", error.message);
+            throw error;
+        }
+        const totalCost = settlement.cost(orderId) + (plan.rest ? plan.remaining * reference : 0n);
+        const hold = margin(totalCost, leverage);
         const holds = this.accounts.reservations;
-        if (!holds.reserve(accountId, orderId, marketId, margin(totalCost, leverage))) {
-            return reject("INSUFFICIENT_MARGIN", "Insufficient available collateral");
+        if (
+            !settlement.canSettle(this.accounts, accountId, hold) ||
+            (hold && !holds.reserve(accountId, orderId, marketId, hold))
+        ) {
+            return reject("INSUFFICIENT_MARGIN", "Insufficient collateral for settlement");
         }
         this.accepted.add(key);
         const changes: Change[] = [];
-        for (const { maker, quantity: traded } of plan.matches) {
+        for (const { maker, quantity: traded, makerFill, takerFill } of matches) {
             const tradeId = recordId(commandId, "trade/" + maker.orderId);
-            const cost = maker.price * traded;
-            this.consume(maker.orderId, tradeId, maker.leverage, cost);
-            this.consume(orderId, tradeId, leverage, cost);
+            const makerEvents = settlement.apply(this.accounts, tradeId, makerFill);
+            const takerEvents = settlement.apply(this.accounts, tradeId, takerFill);
             const delta = book.reduce(maker.orderId, traded);
             maker.remaining -= traded;
             if (!maker.remaining) this.filledCost.delete(maker.orderId);
+            else this.filledCost.set(maker.orderId, makerFill.cost);
             changes.push(
                 {
                     type: "trade.executed",
@@ -115,6 +145,8 @@ export class MatchingEngine {
                 },
                 orderUpdate(maker, maker.remaining ? "partially_filled" : "filled"),
                 depthUpdate(delta),
+                ...makerEvents,
+                ...takerEvents,
                 ...this.accountChanges(maker.accountId, maker.orderId),
             );
         }
@@ -133,13 +165,12 @@ export class MatchingEngine {
                 side: data.side,
             });
             changes.push(depthUpdate(delta));
-        } else {
-            this.filledCost.delete(orderId);
+            this.filledCost.set(orderId, settlement.cost(orderId));
         }
         let status: Order["status"] = plan.matches.length ? "partially_filled" : "open";
         if (!plan.rest) status = "cancelled";
         if (plan.remaining === 0n) status = "filled";
-        changes.push(...this.accountChanges(accountId, orderId), {
+        changes.push(...this.accountChanges(accountId, hold ? orderId : undefined), {
             type: "order.updated",
             data: {
                 ...data,
@@ -171,17 +202,14 @@ export class MatchingEngine {
         ];
     }
 
-    private consume(orderId: string, tradeId: string, leverage: number, cost: bigint) {
-        const prior = this.filledCost.get(orderId) ?? 0n;
-        const amount = margin(prior + cost, leverage) - margin(prior, leverage);
-        if (amount > 0n) this.accounts.reservations.consume(orderId, tradeId, amount);
-        this.filledCost.set(orderId, prior + cost);
-    }
-
-    private accountChanges(accountId: string, orderId: string): Change[] {
-        return [
-            { type: "reservation.updated", data: this.accounts.reservations.read(orderId) },
-            { type: "balance.updated", data: this.accounts.read(accountId) },
-        ];
+    private accountChanges(accountId: string, orderId?: string): Change[] {
+        const changes: Change[] = [];
+        if (orderId)
+            changes.push({
+                type: "reservation.updated",
+                data: this.accounts.reservations.read(orderId),
+            });
+        changes.push({ type: "balance.updated", data: this.accounts.read(accountId) });
+        return changes;
     }
 }

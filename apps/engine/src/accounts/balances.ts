@@ -8,6 +8,7 @@ interface Entry {
     bucket: Bucket;
     amount: bigint;
 }
+const clearing = "pnl-clearing";
 const treasury = "demo-treasury";
 const empty = (): Balance => ({ available: 0n, reserved: 0n, positionMargin: 0n });
 
@@ -34,38 +35,75 @@ export class BalanceManager {
             amount: -amount,
         };
         const credit: Entry = { accountId, bucket: to, amount };
+        return this.transfer(key, debit, credit);
+    }
+
+    canSettle(accountId: string, availableChange: bigint, pnl: bigint) {
+        const { available, reserved, positionMargin } = this.balances.get(accountId) ?? empty();
+        return (
+            available + availableChange >= 0n &&
+            available + reserved + positionMargin + pnl < 10n ** 63n
+        );
+    }
+
+    settle(accountId: string, tradeId: string, released: bigint, pnl: bigint) {
+        const key = tradeId + "/" + accountId;
+        if (
+            released &&
+            !this.move("unlock/" + key, accountId, "positionMargin", "available", released)
+        )
+            throw new Error("Position margin mismatch");
+        if (!pnl) return;
+        // Realized gains and losses can arrive on different trades.
+        const amount = pnl > 0n ? pnl : -pnl;
+        const debit: Entry = {
+            accountId: pnl > 0n ? clearing : accountId,
+            bucket: "available",
+            amount: -amount,
+        };
+        const credit: Entry = {
+            accountId: pnl > 0n ? accountId : clearing,
+            bucket: "available",
+            amount,
+        };
+        if (!this.transfer("pnl/" + key, debit, credit)) throw new Error("Settlement mismatch");
+    }
+
+    private transfer(key: string, debit: Entry, credit: Entry) {
         const previous = this.journal.get(key);
         if (previous) {
             const [a, b] = previous;
             if (
                 a.accountId !== debit.accountId ||
                 a.bucket !== debit.bucket ||
-                b.accountId !== accountId ||
-                b.bucket !== to ||
-                b.amount !== amount
+                b.accountId !== credit.accountId ||
+                b.bucket !== credit.bucket ||
+                b.amount !== credit.amount
             )
                 throw new Error("Conflicting transfer");
             return false;
         }
-
-        const balance = this.balances.get(accountId) ?? empty();
-        const source = from === "demo" ? (this.balances.get(treasury) ?? empty()) : balance;
-        if (from !== "demo" && source[debit.bucket] < amount) return false;
-        // Bound total collateral so every future bucket combination fits the wire schema.
+        const source = this.balances.get(debit.accountId) ?? empty();
+        const target =
+            debit.accountId === credit.accountId
+                ? source
+                : (this.balances.get(credit.accountId) ?? empty());
+        const external = debit.accountId === treasury || debit.accountId === clearing;
+        if (!external && source[debit.bucket] < credit.amount) return false;
         if (
-            from === "demo" &&
-            balance.available + balance.reserved + balance.positionMargin + amount >= 10n ** 63n
+            external &&
+            target.available + target.reserved + target.positionMargin + credit.amount >= 10n ** 63n
         )
             throw new RangeError("Account limit exceeded");
-        source[debit.bucket] -= amount;
-        balance[to] += amount;
+        source[debit.bucket] += debit.amount;
+        target[credit.bucket] += credit.amount;
         this.balances.set(debit.accountId, source);
-        this.balances.set(accountId, balance);
+        this.balances.set(credit.accountId, target);
         this.journal.set(key, [debit, credit]);
         return true;
     }
 
-    reconcile(held: Map<string, bigint>) {
+    reconcile(held: Map<string, bigint>, margins?: Map<string, bigint>) {
         const totals = new Map<string, Balance>();
         for (const entries of this.journal.values()) {
             if (entries[0].amount + entries[1].amount !== 0n) throw new Error("Unbalanced journal");
@@ -79,6 +117,7 @@ export class BalanceManager {
             const total = totals.get(id);
             if (
                 !total ||
+                (margins && balance.positionMargin !== (margins.get(id) ?? 0n)) ||
                 total.available !== balance.available ||
                 total.reserved !== balance.reserved ||
                 total.positionMargin !== balance.positionMargin ||
