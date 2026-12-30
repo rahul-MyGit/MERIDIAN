@@ -297,3 +297,148 @@ it("conserves executed plus resting quantities across repeated sweeps", () => {
     expect(executed).toBeGreaterThan(0n);
     engine.reconcile();
 });
+
+function positionUpdates(events: EngineEvent[], id: string) {
+    return events
+        .filter((event) => event.type === "position.updated")
+        .map((event) => event.data)
+        .filter((data) => data.accountId === id);
+}
+
+it("increases, reduces and reverses both sides with separate position lifetimes", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "2", 2), 2);
+    engine.apply(limit(buyer, "buy", "100", "2", 2), 3);
+    engine.apply(limit(seller, "sell", "130", "1", 5), 4);
+    engine.apply(limit(buyer, "buy", "130", "1", 5), 5);
+    expect(engine.position(buyer, "BTCUSD")).toMatchObject({
+        direction: "long",
+        quantity: "3",
+        entryPrice: "110",
+        margin: "126",
+        unrealizedPnl: "-30",
+    });
+    expect(engine.position(seller, "BTCUSD")).toMatchObject({
+        direction: "short",
+        unrealizedPnl: "30",
+    });
+    engine.apply(limit(seller, "buy", "125"), 6);
+    engine.apply(limit(buyer, "sell", "125"), 7);
+    expect(engine.position(buyer, "BTCUSD")).toMatchObject({
+        quantity: "2",
+        entryPrice: "110",
+        margin: "84",
+        realizedPnl: "15",
+    });
+    expect(engine.balance(buyer).available).toBe("931");
+    expect(engine.balance(seller).available).toBe("901");
+    engine.apply(limit(seller, "buy", "90", "3", 3), 8);
+    const reverse = limit(buyer, "sell", "90", "3", 2);
+    const events = engine.apply(reverse, 9);
+    expect(positionUpdates(events, buyer)).toMatchObject([
+        { direction: "long", quantity: "0", margin: "0", realizedPnl: "-25", unrealizedPnl: "0" },
+        {
+            direction: "short",
+            quantity: "1",
+            entryPrice: "90",
+            margin: "45",
+            realizedPnl: "0",
+            unrealizedPnl: "-10",
+        },
+    ]);
+    expect(positionUpdates(events, seller)).toMatchObject([
+        { quantity: "0", realizedPnl: "25" },
+        { direction: "long", margin: "30" },
+    ]);
+    expect(engine.apply(reverse, 10)).toEqual(events);
+    expect(engine.balance(buyer).available).toBe("930");
+    expect(engine.balance(seller).available).toBe("995");
+    engine.reconcile();
+});
+
+it("closes with no free balance and releases every last margin unit", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "10"), 2);
+    engine.apply(limit(buyer, "buy", "100", "10"), 3);
+    engine.apply(limit(other, "buy", "90", "10"), 4);
+    const close = engine.apply(limit(buyer, "sell", "90", "10"), 5);
+    expect(positionUpdates(close, buyer)).toMatchObject([{ quantity: "0", realizedPnl: "-100" }]);
+    expect(engine.position(buyer, "BTCUSD")).toBeUndefined();
+    expect(engine.balance(buyer)).toMatchObject({
+        available: "900",
+        positionMargin: "0",
+        reserved: "0",
+    });
+    engine.reconcile();
+});
+
+it("revalues only the marked market and never spends unrealized gains", () => {
+    const engine = setup();
+    for (const marketId of ["BTCUSD", "ETHUSD"] as const) {
+        for (const order of [limit(seller, "sell", "100"), limit(buyer, "buy", "100")]) {
+            order.data.marketId = marketId;
+            engine.apply(order, 2);
+        }
+    }
+    const mark: EngineCommand = {
+        ...headers(),
+        type: "price.update",
+        data: { marketId: "ETHUSD", markPrice: "113.25", indexPrice: "115", sourceTime: 3 },
+    };
+    const updates = engine.apply(mark, 3);
+    expect(positionUpdates(updates, buyer)).toEqual([
+        expect.objectContaining({ marketId: "ETHUSD", unrealizedPnl: "13.25" }),
+    ]);
+    expect(positionUpdates(updates, seller)[0]?.unrealizedPnl).toBe("-13.25");
+    expect(engine.position(buyer, "BTCUSD")?.unrealizedPnl).toBe("0");
+    expect(engine.balance(buyer).available).toBe("800");
+    expect(engine.apply({ ...mark, commandId: createId() }, 4)[0]?.data).toMatchObject({
+        code: "STALE_PRICE",
+    });
+    engine.reconcile();
+});
+
+it("rejects an insolvent sweep without settling earlier fills or consuming holds", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "100", 10), 2);
+    engine.apply(limit(buyer, "buy", "100", "100", 10), 3);
+    engine.apply(limit(other, "buy", "100", "1", 10), 4);
+    engine.apply(limit(other, "buy", "80", "99", 10), 5);
+    const depth = engine.depth("BTCUSD");
+    const before = engine.balance(other);
+    expect(engine.apply(limit(buyer, "sell", "80", "100"), 6)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    expect(engine.depth("BTCUSD")).toEqual(depth);
+    expect(engine.balance(other)).toEqual(before);
+    expect(engine.position(other, "BTCUSD")).toBeUndefined();
+    expect(engine.position(buyer, "BTCUSD")?.quantity).toBe("100");
+    engine.reconcile();
+});
+
+it("preserves fractional entry through reductions and settles the final rounding remainder", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "0.001"), 2);
+    engine.apply(limit(seller, "sell", "101", "0.002"), 3);
+    engine.apply(limit(buyer, "buy", "101", "0.003"), 4);
+    const entry = "100.666666666666666667";
+    expect(engine.position(buyer, "BTCUSD")?.entryPrice).toBe(entry);
+    engine.apply(limit(other, "buy", "101", "0.003"), 5);
+    engine.apply(limit(buyer, "sell", "101", "0.001"), 6);
+    expect(engine.position(buyer, "BTCUSD")?.entryPrice).toBe(entry);
+    const closed = engine.apply(limit(buyer, "sell", "101", "0.002"), 7);
+    expect(positionUpdates(closed, buyer)[0]?.realizedPnl).toBe("0.001");
+    expect(engine.balance(buyer).available).toBe("1000.001");
+    engine.reconcile();
+});
+
+it("rejects a resting bid that could not cover the short loss at its limit", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "10", 10), 2);
+    engine.apply(limit(buyer, "buy", "100", "10", 10), 3);
+    const result = engine.apply(limit(seller, "buy", "300", "10", 10), 4);
+    expect(result[0]?.data).toMatchObject({ code: "INSUFFICIENT_MARGIN" });
+    expect(engine.depth("BTCUSD").bids).toEqual([]);
+    expect(engine.balance(seller)).toMatchObject({ available: "900", reserved: "0" });
+    engine.reconcile();
+});

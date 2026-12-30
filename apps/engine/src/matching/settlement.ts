@@ -1,0 +1,121 @@
+import { divide, scale } from "@meridian/math";
+import type { MarketId, Order } from "@meridian/types";
+import type { AccountManager } from "../accounts";
+import type { Change } from "../events";
+import { closingQuantity, planPosition, type PositionManager } from "../positions";
+
+export function margin(cost: bigint, leverage: number) {
+    return divide(cost, scale * BigInt(leverage), "ceil");
+}
+
+interface Party {
+    accountId: string;
+    orderId: string;
+    side: Order["side"];
+    leverage: number;
+}
+
+interface Projection {
+    next: ReturnType<PositionManager["get"]>;
+    availableChange: bigint;
+    pnl: bigint;
+}
+
+type Settlement = ReturnType<SettlementPlan["fill"]>;
+
+// A sweep can hit several resting orders from the same account. Stage all
+// changes so a later loss cannot leave the first fills committed.
+export class SettlementPlan {
+    private readonly projected = new Map<string, Projection>();
+    private readonly steps: { accountId: string; availableChange: bigint; pnl: bigint }[] = [];
+    private readonly costs = new Map<string, bigint>();
+
+    constructor(
+        private readonly positions: PositionManager,
+        private readonly marketId: MarketId,
+        private readonly mark?: bigint,
+    ) {}
+
+    fill(party: Party, price: bigint, quantity: bigint, makerCost?: bigint) {
+        const { accountId, orderId, side, leverage } = party;
+        const prior = this.projected.get(accountId);
+        const current = prior ? prior.next : this.positions.get(accountId, this.marketId);
+        const closed = closingQuantity(current, side, quantity);
+        // Resting orders already hold their full margin. An immediate close
+        // needs no new collateral, even if the trader has no free balance.
+        const before = makerCost ?? this.costs.get(orderId) ?? 0n;
+        const afterClose = before + (makerCost === undefined ? 0n : closed * price);
+        const cost = afterClose + (quantity - closed) * price;
+        const consumed = margin(cost, leverage) - margin(before, leverage);
+        const opening = margin(cost, leverage) - margin(afterClose, leverage);
+        const result = planPosition(
+            current,
+            { accountId, marketId: this.marketId, side, price, quantity },
+            opening,
+            this.mark,
+        );
+        const released = result.released + consumed - opening;
+        this.costs.set(orderId, cost);
+        const projection = {
+            next: result.next,
+            availableChange: (prior?.availableChange ?? 0n) + released + result.pnl,
+            pnl: (prior?.pnl ?? 0n) + result.pnl,
+        };
+        this.projected.set(accountId, projection);
+        this.steps.push({ accountId, ...projection });
+        return {
+            accountId,
+            orderId,
+            cost,
+            consumed,
+            released,
+            pnl: result.pnl,
+            next: result.next,
+            updates: result.updates,
+        };
+    }
+
+    // Check the residual as if it filled at its limit immediately. Its hold
+    // is still reserved in full because the account can change before execution.
+    canRest(accounts: AccountManager, party: Party, price: bigint, quantity: bigint, hold: bigint) {
+        const prior = this.projected.get(party.accountId);
+        const current = prior ? prior.next : this.positions.get(party.accountId, this.marketId);
+        const closed = closingQuantity(current, party.side, quantity);
+        if (!closed) return true;
+        const cost = this.cost(party.orderId);
+        const opening = hold - margin(cost + closed * price, party.leverage);
+        const result = planPosition(
+            current,
+            { ...party, marketId: this.marketId, price, quantity },
+            opening,
+            this.mark,
+        );
+        const retained = margin(cost, party.leverage) + opening;
+        return accounts.canSettle(
+            party.accountId,
+            (prior?.availableChange ?? 0n) + result.released + result.pnl - retained,
+            (prior?.pnl ?? 0n) + result.pnl,
+        );
+    }
+
+    cost(orderId: string) {
+        return this.costs.get(orderId) ?? 0n;
+    }
+
+    canSettle(accounts: AccountManager, takerId: string, hold: bigint) {
+        for (const state of this.steps) {
+            const id = state.accountId;
+            const reserved = id === takerId ? hold : 0n;
+            if (!accounts.canSettle(id, state.availableChange - reserved, state.pnl)) return false;
+        }
+        return true;
+    }
+
+    apply(accounts: AccountManager, tradeId: string, fill: Settlement): Change[] {
+        const { accountId, orderId, consumed, released, pnl, next, updates } = fill;
+        if (consumed) accounts.reservations.consume(orderId, tradeId, consumed);
+        accounts.settle(accountId, tradeId, released, pnl);
+        this.positions.apply(accountId, this.marketId, next);
+        return updates.map((data) => ({ type: "position.updated", data }));
+    }
+}

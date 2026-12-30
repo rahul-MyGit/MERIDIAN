@@ -13,7 +13,15 @@ export class AccountManager {
         return this.balances.read(accountId);
     }
 
-    reconcile() {
-        return this.balances.reconcile(this.reservations.totals());
+    canSettle(accountId: string, availableChange: bigint, pnl: bigint) {
+        return this.balances.canSettle(accountId, availableChange, pnl);
+    }
+
+    settle(accountId: string, tradeId: string, released: bigint, pnl: bigint) {
+        this.balances.settle(accountId, tradeId, released, pnl);
+    }
+
+    reconcile(margins?: Map<string, bigint>) {
+        return this.balances.reconcile(this.reservations.totals(), margins);
     }
 }

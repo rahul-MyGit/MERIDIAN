@@ -38,7 +38,6 @@ export function planMatch(
     const bound = reference * (buying ? 10000n + tolerance : 10000n - tolerance);
     const matches: Match[] = [];
     let remaining = quantity;
-    let cost = 0n;
     let selfTrade = false;
 
     for (const maker of book.resting(buying ? "sell" : "buy")) {
@@ -49,10 +48,9 @@ export function planMatch(
         }
         const traded = remaining < maker.remaining ? remaining : maker.remaining;
         matches.push({ maker, quantity: traded });
-        cost += traded * maker.price;
         remaining -= traded;
         if (!remaining) break;
     }
     const rest = request.type === "limit" && remaining > 0n && !selfTrade;
-    return { matches, remaining, rest, cost, selfTrade };
+    return { matches, remaining, rest, selfTrade };
 }

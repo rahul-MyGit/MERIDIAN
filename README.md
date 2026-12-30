@@ -28,7 +28,7 @@ bun run infra:up
 bun run --cwd apps/engine serve
 ```
 
-The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. The public API, trading interface, position management, PnL settlement, liquidations and funding are still in development.
+The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. The public API, trading interface, liquidations and funding are still in development.
 
 ## Current engine
 
@@ -58,7 +58,7 @@ Each market would process orders, cancellations and mark prices in stream order.
 - Send version 1 commands through `ExchangeStreams.request`. Supply a unique command ID and correlation ID, Unix milliseconds for receipt and expiry, and a stable client order ID. The returned batch is for internal consumers. Never forward it wholesale to a trader.
 - A limit order trades at resting prices in price-time order, then rests any eligible remainder. Market orders use the latest mark (at most five seconds old) as the slippage reference. The bound is inclusive. A market order never rests. No eligible liquidity rejects the request, and a partially executed market order cancels the unmatched remainder.
 - An order that reaches its own account stops there. Earlier trades stand and the residual is cancelled. A cancellation requires the original account and market. An unknown or unauthorized cancellation returns the same error.
-- The engine validates seed tick, lot and leverage limits, plans executions and reserves collateral before mutating the book. It rounds cumulative margin once per order and consumes only the difference on each fill. Filled margin stays in the position bucket until position management is implemented.
+- The engine validates seed tick, lot and leverage limits, plans executions and reserves collateral before mutating the book. It rounds cumulative margin once per order and consumes only the difference on each fill.
 - Run `bun run --cwd apps/engine benchmark` for 5,000 paired resting and crossing limit orders. This includes in-memory validation, accounting, matching and event creation. It excludes Redis, HTTP, network and database latency.
 
 #### Integration test
@@ -78,7 +78,15 @@ Each market has separate ordered bid and ask trees. Prices are bigint fixed-poin
 
 The engine initializes account balances at zero. Its internal `demo.credit` command is enabled only in development and test environments. Use a fresh command ID for each intended credit and repeat the original command on retry. Redis producers must be trusted.
 
-The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals and outstanding holds. Database projection and position closing are later stages.
+The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals, open position margin and outstanding holds.
+
+### Positions and PnL
+
+Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. If a resting trader loses collateral after placement, that order can block matching until the trader cancels it or adds collateral.
+
+A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Unrealized PnL is zero until the first mark arrives. Fees, funding and liquidation are pending.
+
+Use a fresh Redis environment for this engine version. Replaying older fills against saved event batches can conflict because fills now emit position events.
 
 </details>
 
