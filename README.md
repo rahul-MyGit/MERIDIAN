@@ -2,7 +2,7 @@
 
 Meridian is a paper trading engine for perpetual futures built with TypeScript and Bun. Each trader uses one collateral balance across BTCUSD, ETHUSD and SOLUSD.
 
-![Planned system design. Orders from the backend and mark prices share a Redis command stream. Engine events feed the API, WebSocket server and database worker.](assets/readme/overview.png)
+![Planned system design. Orders from the backend and mark prices share a Redis command stream. The event publisher reads engine events and sends live updates through Redis Pub/Sub to the WebSocket server. The database worker reads events independently.](assets/readme/overview.png)
 
 [Full-size diagram](assets/readme/overview.png)
 
