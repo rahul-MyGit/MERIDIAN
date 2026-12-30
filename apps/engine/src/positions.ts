@@ -2,7 +2,7 @@ import { divide, formatDecimal, notional } from "@meridian/math";
 import { position, type MarketId, type Order, type Position } from "@meridian/types";
 import type { Change } from "./events";
 
-interface OpenPosition {
+export interface OpenPosition {
     accountId: string;
     marketId: MarketId;
     direction: Position["direction"];

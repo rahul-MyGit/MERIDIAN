@@ -12,12 +12,9 @@ import {
 import type { MarketId } from "@meridian/types";
 import { parseDecimal } from "@meridian/math";
 import { recordId, reject, type Change } from "./events";
+import { markets, riskSnapshot } from "./risk";
 
-export const markets = {
-    BTCUSD: { tick: parseDecimal("0.1"), lot: parseDecimal("0.001"), maxLeverage: 10 },
-    ETHUSD: { tick: parseDecimal("0.01"), lot: parseDecimal("0.01"), maxLeverage: 10 },
-    SOLUSD: { tick: parseDecimal("0.001"), lot: parseDecimal("0.1"), maxLeverage: 10 },
-} satisfies Record<MarketId, { tick: bigint; lot: bigint; maxLeverage: number }>;
+export { markets };
 
 export class Engine {
     private readonly books = new Map(marketId.options.map((id) => [id, new OrderBook(id)]));
@@ -33,6 +30,12 @@ export class Engine {
     position(accountId: string, marketId: MarketId) {
         const price = this.prices.get(marketId);
         return this.positions.read(accountId, marketId, price && parseDecimal(price.markPrice));
+    }
+
+    risk(accountId: string, marketId: MarketId) {
+        const state = this.positions.get(accountId, marketId);
+        const price = this.prices.get(marketId);
+        return state && price && riskSnapshot(state, parseDecimal(price.markPrice));
     }
 
     balance(accountId: string) {
@@ -148,7 +151,6 @@ export class Engine {
                     command,
                     now,
                     this.books.get(command.data.marketId)!,
-                    markets[command.data.marketId],
                     this.prices.get(command.data.marketId),
                 );
                 const results: Change[] = [];

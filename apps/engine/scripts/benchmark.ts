@@ -14,6 +14,15 @@ for (const accountId of [buyer, seller]) {
     engine.apply({ ...headers(), type: "demo.credit", accountId, data: { amount: "1000000" } }, 1);
 }
 
+engine.apply(
+    {
+        ...headers(),
+        type: "price.update",
+        data: { marketId: "BTCUSD", markPrice: "100", indexPrice: "100", sourceTime: 1 },
+    },
+    1,
+);
+
 function order(side: "buy" | "sell"): EngineCommand {
     return {
         ...headers(),

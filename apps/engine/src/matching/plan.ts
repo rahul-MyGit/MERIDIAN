@@ -1,27 +1,9 @@
-import { parseDecimal, toSteps } from "@meridian/math";
 import type { OrderRequest } from "@meridian/types";
 import type { OrderBook, RestingOrder } from "../orderbook";
 
 interface Match {
     maker: RestingOrder;
     quantity: bigint;
-}
-
-export interface MarketRules {
-    tick: bigint;
-    lot: bigint;
-    maxLeverage: number;
-}
-
-export function validateOrder(request: OrderRequest, rules: MarketRules) {
-    const quantity = parseDecimal(request.quantity);
-    // Leave space for a fractional remainder within the 64-character wire limit.
-    if (quantity >= 10n ** 63n) throw new RangeError("Quantity exceeds supported precision");
-    toSteps(quantity, rules.lot);
-    if (request.leverage > rules.maxLeverage) throw new RangeError("Leverage exceeds market limit");
-    const limit = request.type === "limit" ? parseDecimal(request.price) : undefined;
-    if (limit !== undefined) toSteps(limit, rules.tick);
-    return { quantity, limit };
 }
 
 // Market orders use a fresh reference price. Compare by cross multiplication

@@ -1,12 +1,13 @@
 import { margin, SettlementPlan } from "./settlement";
 import type { PositionManager } from "../positions";
-import { formatDecimal, parseDecimal } from "@meridian/math";
+import { formatDecimal, parseDecimal, scale } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
 import { maxPriceAgeMs, type Order } from "@meridian/types";
 import type { AccountManager } from "../accounts";
 import { recordId, reject, type Change } from "../events";
 import type { OrderBook, RestingOrder } from "../orderbook";
-import { planMatch, validateOrder, type MarketRules } from "./plan";
+import { RiskManager, maxOrderNotional } from "../risk";
+import { planMatch } from "./plan";
 
 type Create = Extract<EngineCommand, { type: "order.create" }>;
 type Cancel = Extract<EngineCommand, { type: "order.cancel" }>;
@@ -40,6 +41,7 @@ function depthUpdate(delta: DepthChange): Change {
 }
 
 export class MatchingEngine {
+    private readonly risk = new RiskManager();
     private readonly accepted = new Set<string>();
     // Preserve exact quantity × price products across partial fills, including
     // fills made before the residual became a resting maker.
@@ -50,13 +52,7 @@ export class MatchingEngine {
         private readonly positions: PositionManager,
     ) {}
 
-    create(
-        command: Create,
-        now: number,
-        book: OrderBook,
-        rules: MarketRules,
-        price?: Price,
-    ): Change[] {
+    create(command: Create, now: number, book: OrderBook, price?: Price): Change[] {
         const { accountId, commandId, data } = command;
         const { marketId, leverage, clientOrderId } = data;
         const key = accountId + "/" + clientOrderId;
@@ -64,18 +60,26 @@ export class MatchingEngine {
             return reject("DUPLICATE_ORDER", "Client order ID already accepted");
         let terms;
         try {
-            terms = validateOrder(data, rules);
+            terms = this.risk.validate(data);
         } catch (error) {
             if (error instanceof RangeError) return reject("INVALID_REQUEST", error.message);
             throw error;
         }
         const { limit, quantity } = terms;
-        let reference = limit;
-        if (reference === undefined) {
-            if (!price || now - price.sourceTime > maxPriceAgeMs || price.sourceTime > now)
-                return reject("STALE_PRICE", "Fresh mark required for market order");
-            reference = parseDecimal(price.markPrice);
-        }
+        if (!price || now - price.sourceTime > maxPriceAgeMs || price.sourceTime > now)
+            return reject("STALE_PRICE", "Fresh mark required for new orders");
+        const mark = parseDecimal(price.markPrice);
+        const reference = limit ?? mark;
+        if (quantity * reference > maxOrderNotional * scale)
+            return reject("INVALID_REQUEST", "Order notional exceeds limit");
+        const violation = this.risk.checkOrder(
+            accountId,
+            data,
+            this.positions.get(accountId, marketId),
+            quantity,
+            mark,
+        );
+        if (violation) return reject("INSUFFICIENT_MARGIN", violation);
 
         const plan = planMatch(book, accountId, data, quantity, reference);
         if (!plan.rest && !plan.matches.length) {
@@ -84,12 +88,19 @@ export class MatchingEngine {
                 : reject("NO_LIQUIDITY", "No liquidity within slippage limit");
         }
 
-        const orderId = recordId(commandId, "order");
-        const settlement = new SettlementPlan(
-            this.positions,
-            marketId,
-            price && parseDecimal(price.markPrice),
+        // A sell can execute above its limit, including across several levels.
+        const executionCost = plan.matches.reduce(
+            (total, match) => total + match.maker.price * match.quantity,
+            0n,
         );
+        if (
+            executionCost + (plan.rest ? plan.remaining * reference : 0n) >
+            maxOrderNotional * scale
+        )
+            return reject("INVALID_REQUEST", "Execution notional exceeds limit");
+
+        const orderId = recordId(commandId, "order");
+        const settlement = new SettlementPlan(this.positions, marketId, mark);
         const taker = { accountId, orderId, leverage, side: data.side };
         const matches = [];
         let hold: bigint;
@@ -120,6 +131,7 @@ export class MatchingEngine {
             if (error instanceof RangeError) return reject("INVALID_REQUEST", error.message);
             throw error;
         }
+        if (settlement.violation) return reject("INSUFFICIENT_MARGIN", settlement.violation);
         const holds = this.accounts.reservations;
         if (
             !settlement.canSettle(this.accounts, accountId, hold) ||
@@ -134,6 +146,7 @@ export class MatchingEngine {
             const makerEvents = settlement.apply(this.accounts, tradeId, makerFill);
             const takerEvents = settlement.apply(this.accounts, tradeId, takerFill);
             const delta = book.reduce(maker.orderId, traded);
+            this.risk.adjust(maker.accountId, marketId, maker.side, -traded);
             maker.remaining -= traded;
             if (!maker.remaining) this.filledCost.delete(maker.orderId);
             else this.filledCost.set(maker.orderId, makerFill.cost);
@@ -172,6 +185,7 @@ export class MatchingEngine {
                 leverage,
                 side: data.side,
             });
+            this.risk.adjust(accountId, marketId, data.side, plan.remaining);
             changes.push(depthUpdate(delta));
             this.filledCost.set(orderId, settlement.cost(orderId));
         }
@@ -201,6 +215,7 @@ export class MatchingEngine {
         if (!order || order.accountId !== accountId)
             return reject("ORDER_NOT_FOUND", "Order not found");
         const delta = book.cancel(orderId);
+        this.risk.adjust(accountId, order.marketId, order.side, -order.remaining);
         this.accounts.reservations.release(orderId);
         this.filledCost.delete(orderId);
         return [

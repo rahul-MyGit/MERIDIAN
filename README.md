@@ -32,7 +32,7 @@ The engine accepts internal Redis commands for demo credits, mark prices, limit 
 
 ### Start a price feed
 
-Run one feed per environment in a second terminal. The default is off.
+New limit and market orders require a mark no more than five seconds old. Run one feed per environment in a second terminal. The default is off. Cancellations work during feed outages.
 
 ```sh
 MERIDIAN_FEED=binance bun run --cwd apps/binance-ws serve
@@ -49,7 +49,7 @@ MERIDIAN_FEED=simulated MERIDIAN_SIM_BTCUSD=62500 bun run --cwd apps/binance-ws 
 
 The live feed uses Binance USDⓈ-M Futures BTCUSDT, ETHUSDT and SOLUSDT as reference prices for the corresponding paper USD markets. It assumes USDT parity with USD. Mark and index prices arrive together every second. The simulator uses the same price for both. Override `MERIDIAN_SIM_BTCUSD`, `MERIDIAN_SIM_ETHUSD` and `MERIDIAN_SIM_SOLUSD` (defaults 60000, 3000 and 150). Set `MERIDIAN_SIM_INTERVAL_MS` from 100 to 5000 (default 1000).
 
-Orders and prices enter the same Redis command stream. The engine rejects future, duplicate, out-of-order and older-than-five-second prices. If any market stalls, the feed reconnects with delays from 500 ms to 30 seconds. Keep the feed and Redis clocks synchronized. After an outage, a fresh price allows new market orders. Retrying an earlier command returns its original result.
+Orders and prices enter the same Redis command stream. The engine rejects future, duplicate, out-of-order and older-than-five-second prices. If any market stalls, the feed reconnects with delays from 500 ms to 30 seconds. Keep the feed and Redis clocks synchronized. After an outage, a fresh price allows new orders. Retrying an earlier command returns its original result.
 
 Each accepted price and each internal trade emits `ticker.updated`. The mark and index retain their source timestamp. Only a fill changes the last trade price and time. Missing values are null. Use an isolated Redis environment on upgrade because ticker events change replay output.
 
@@ -76,7 +76,7 @@ Each market would process orders, cancellations and mark prices in stream order.
 ## Developer reference
 
 <details>
-<summary>Order matching, market depth and collateral</summary>
+<summary>Order matching, market depth and isolated margin</summary>
 
 ### Matching behavior
 
@@ -105,11 +105,21 @@ The engine initializes account balances at zero. Its internal `demo.credit` comm
 
 The account owner serializes reservations across markets. Fills move collateral from reserved to position margin. Cancellation releases only the remaining hold. Each movement records two opposite in-memory ledger entries. Reconciliation checks ledger totals, open position margin and outstanding holds.
 
+### Isolated margin
+
+The wallet funds each market separately. A closing loss cannot exceed the position margin released by that fill. Spare wallet balance and other positions cannot cover a shortfall. New exposure requires equity above maintenance at the current mark. The engine checks both counterparties before committing a sweep.
+
+These [paper limits](apps/engine/src/risk.ts) are provisional. Orders start at one lot and are capped at 100 BTC, 1,000 ETH or 10,000 SOL with up to 10× leverage. The USD cap is $1 million per order and $2 million of projected exposure per account and market at the mark, including resting orders on the same side.
+
+Maintenance applies progressively to marked notional. The first $50,000 costs 0.5%, the next $200,000 costs 1% and the remainder costs 2%. For example, a $60,000 position requires $350 in maintenance margin.
+
+`Engine.risk(accountId, marketId)` reports equity, maintenance, and the first adverse price ticks at which equity reaches maintenance or zero. A position at or below maintenance can still reduce within its isolated margin. Automated liquidation is pending. Use a fresh Redis namespace when upgrading because older order decisions can differ on replay.
+
 ### Positions and PnL
 
-Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. If a resting trader loses collateral after placement, that order can block matching until the trader cancels it or adds collateral.
+Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. A resting order that fails risk checks after a price move can block matching until the trader cancels it or conditions recover.
 
-A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Unrealized PnL is zero until the first mark arrives. Fees, funding and liquidation are pending.
+A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Fees, funding and liquidation are pending.
 
 Use a fresh Redis environment for this engine version. Replaying older fills against saved event batches can conflict because fills now emit position events.
 
