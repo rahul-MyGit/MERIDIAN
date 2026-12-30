@@ -89,20 +89,23 @@ it("reconnects when one market stalls and ignores messages from a retired socket
         connect,
     );
     try {
-        clock.mockReturnValue(Date.now() + 6000);
         const send = (socket: WebSocket, symbol: string) =>
             socket.onmessage?.(new MessageEvent("message", { data: frame(symbol) }));
-        send(sockets[0]!, "BTCUSDT");
-        send(sockets[0]!, "SOLUSDT");
-        await expect.poll(() => sockets.length, { timeout: 3000 }).toBe(2);
+        for (let i = 0; i < 2; i++) {
+            clock.mockReturnValue(Date.now() + 6000);
+            send(sockets[i]!, "BTCUSDT");
+            send(sockets[i]!, "SOLUSDT");
+            await expect.poll(() => sockets.length, { timeout: 3000 }).toBe(i + 2);
+            expect(log).toHaveBeenLastCalledWith("warn", "Reconnecting in 500 ms");
+        }
         expect(log).toHaveBeenCalledWith("warn", "Price feed stale", { marketId: "ETHUSD" });
         send(sockets[0]!, "ETHUSDT");
-        send(sockets[1]!, "ETHUSDT");
-        await expect.poll(() => submit.mock.calls.length).toBe(3);
+        send(sockets[2]!, "ETHUSDT");
+        await expect.poll(() => submit.mock.calls.length).toBe(5);
     } finally {
         controller.abort();
         clock.mockRestore();
         await task;
     }
-    expect(sockets[1]?.close).toHaveBeenCalledOnce();
+    expect(sockets[2]?.close).toHaveBeenCalledOnce();
 });

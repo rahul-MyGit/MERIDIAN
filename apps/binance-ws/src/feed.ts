@@ -26,8 +26,8 @@ export async function runFeed(
                 backoff = 500;
                 wait = config.interval;
             } else {
-                const healthy = await session(connect(), publisher, signal, log);
-                if (healthy) backoff = 500;
+                const hasFreshPrices = await session(connect(), publisher, signal, log);
+                if (hasFreshPrices) backoff = 500;
                 wait = backoff;
                 backoff = Math.min(30000, backoff * 2);
             }
@@ -37,6 +37,7 @@ export async function runFeed(
             backoff = Math.min(30000, backoff * 2);
         }
         if (signal.aborted) return;
+        if (config.mode === "binance") log("warn", "Reconnecting in " + wait + " ms");
         try {
             await delay(wait, undefined, { signal });
         } catch (error) {
@@ -60,7 +61,11 @@ function session(socket: WebSocket, publisher: PricePublisher, signal: AbortSign
             signal.removeEventListener("abort", stop);
             socket.close();
             // Drain the in-flight write before opening another connection.
-            void writes.then(() => resolve(healthy));
+            void writes.then(() => {
+                // A single silent symbol must not extend the outage for active markets.
+                const now = Date.now();
+                resolve([...seen.values()].some((time) => now - time <= maxPriceAgeMs));
+            });
         }
         const watchdog = setInterval(() => {
             const stale = marketId.options.find(
