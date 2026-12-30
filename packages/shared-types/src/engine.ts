@@ -11,6 +11,7 @@ import {
     positiveAmount,
     reservation,
     timestamp,
+    ticker,
 } from "@meridian/types";
 import { z } from "zod";
 import { cancelOrderRequest, createOrderRequest, exchangeError } from "./api";
@@ -77,6 +78,7 @@ export const engineEvent = z.discriminatedUnion("type", [
             quantity: amount,
         }),
     }),
+    event.extend({ type: z.literal("ticker.updated"), data: ticker }),
     event.extend({ type: z.literal("price.updated"), data: priceUpdate }),
     event.extend({ type: z.literal("order.updated"), data: order }),
     event.extend({ type: z.literal("trade.executed"), data: fill }),

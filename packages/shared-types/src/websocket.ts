@@ -1,4 +1,4 @@
-import { account, fill, marketId, order, position, priceUpdate } from "@meridian/types";
+import { account, fill, marketId, order, position, ticker } from "@meridian/types";
 import { z } from "zod";
 import { schemaVersion } from "./engine";
 
@@ -21,7 +21,7 @@ export const socketUpdate = z.discriminatedUnion("channel", [
             executedAt: true,
         }),
     }),
-    update.extend({ channel: z.literal("ticker"), data: priceUpdate }),
+    update.extend({ channel: z.literal("ticker"), data: ticker }),
     update.extend({ channel: z.literal("orders"), data: order }),
     update.extend({ channel: z.literal("positions"), data: position }),
     update.extend({ channel: z.literal("balance"), data: account }),

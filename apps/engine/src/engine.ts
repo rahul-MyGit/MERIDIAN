@@ -1,7 +1,7 @@
 import { PositionManager } from "./positions";
 import { MatchingEngine } from "./matching";
 import { OrderBook } from "./orderbook";
-import { marketId } from "@meridian/types";
+import { marketId, maxPriceAgeMs, type PriceUpdate } from "@meridian/types";
 import { AccountManager } from "./accounts";
 import {
     engineCommand,
@@ -12,8 +12,6 @@ import {
 import type { MarketId } from "@meridian/types";
 import { parseDecimal } from "@meridian/math";
 import { recordId, reject, type Change } from "./events";
-
-type Price = Extract<EngineCommand, { type: "price.update" }>["data"];
 
 export const markets = {
     BTCUSD: { tick: parseDecimal("0.1"), lot: parseDecimal("0.001"), maxLeverage: 10 },
@@ -47,7 +45,8 @@ export class Engine {
 
     constructor(private readonly allowDemoCredits = false) {}
 
-    private prices = new Map<MarketId, Price>();
+    private prices = new Map<MarketId, PriceUpdate>();
+    private readonly trades = new Map<MarketId, { price: string; executedAt: number }>();
     private processed = new Map<string, { input: string; events: EngineEvent[] }>();
     private eventSequence = 0;
 
@@ -85,6 +84,22 @@ export class Engine {
         return structuredClone(events);
     }
 
+    private ticker(marketId: MarketId): Change {
+        const price = this.prices.get(marketId);
+        const trade = this.trades.get(marketId);
+        return {
+            type: "ticker.updated",
+            data: {
+                marketId,
+                markPrice: price?.markPrice ?? null,
+                indexPrice: price?.indexPrice ?? null,
+                sourceTime: price?.sourceTime ?? null,
+                lastPrice: trade?.price ?? null,
+                lastTradeTime: trade?.executedAt ?? null,
+            },
+        };
+    }
+
     private dispatch(command: EngineCommand, now: number): Change[] {
         switch (command.type) {
             case "demo.credit": {
@@ -107,30 +122,45 @@ export class Engine {
                 const previous = this.prices.get(price.marketId);
                 if (
                     price.sourceTime > now ||
+                    now - price.sourceTime > maxPriceAgeMs ||
                     (previous && price.sourceTime <= previous.sourceTime)
                 ) {
-                    return reject("STALE_PRICE", "Price timestamp is out of order");
+                    return reject("STALE_PRICE", "Price is stale, future-dated or out of order");
                 }
                 try {
                     const mark = parseDecimal(price.markPrice);
                     parseDecimal(price.indexPrice);
                     const updates = this.positions.revalue(price.marketId, mark);
                     this.prices.set(price.marketId, price);
-                    return [{ type: "price.updated", data: price }, ...updates];
+                    return [
+                        { type: "price.updated", data: price },
+                        this.ticker(price.marketId),
+                        ...updates,
+                    ];
                 } catch (error) {
                     if (!(error instanceof RangeError)) throw error;
                     return reject("INVALID_REQUEST", "Unsupported price or PnL precision");
                 }
             }
-            case "order.create":
+            case "order.create": {
                 if (now >= command.expiresAt) return reject("ORDER_EXPIRED", "Submission expired");
-                return this.matching.create(
+                const changes = this.matching.create(
                     command,
                     now,
                     this.books.get(command.data.marketId)!,
                     markets[command.data.marketId],
                     this.prices.get(command.data.marketId),
                 );
+                const results: Change[] = [];
+                for (const change of changes) {
+                    results.push(change);
+                    if (change.type !== "trade.executed") continue;
+                    const { marketId, price, executedAt } = change.data;
+                    this.trades.set(marketId, { price, executedAt });
+                    results.push(this.ticker(marketId));
+                }
+                return results;
+            }
             case "order.cancel":
                 return this.matching.cancel(command, this.books.get(command.data.marketId)!);
             case "funding.settle":

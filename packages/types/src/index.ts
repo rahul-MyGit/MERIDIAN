@@ -31,6 +31,18 @@ export const priceUpdate = z.strictObject({
     sourceTime: timestamp,
 });
 
+export const maxPriceAgeMs = 5000;
+export type PriceUpdate = z.infer<typeof priceUpdate>;
+
+export const ticker = z.strictObject({
+    marketId,
+    markPrice: positiveAmount.nullable(),
+    indexPrice: positiveAmount.nullable(),
+    sourceTime: timestamp.nullable(),
+    lastPrice: positiveAmount.nullable(),
+    lastTradeTime: timestamp.nullable(),
+});
+
 const orderFields = {
     clientOrderId: id,
     marketId,

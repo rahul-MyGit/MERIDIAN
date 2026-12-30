@@ -442,3 +442,57 @@ it("rejects a resting bid that could not cover the short loss at its limit", () 
     expect(engine.balance(seller)).toMatchObject({ available: "900", reserved: "0" });
     engine.reconcile();
 });
+
+it("keeps execution prices independent of the mark and reports each fill in sequence", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "101"), 2);
+    engine.apply(limit(other, "sell", "102"), 3);
+    const fills = engine.apply(limit(buyer, "buy", "102", "2"), 4);
+    const ticks = fills.filter((event) => event.type === "ticker.updated");
+    expect(ticks.map((event) => event.data.lastPrice)).toEqual(["101", "102"]);
+    const result = engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: "105", indexPrice: "104", sourceTime: 5 },
+        },
+        6,
+    );
+    expect(result[1]).toMatchObject({
+        type: "ticker.updated",
+        data: {
+            markPrice: "105",
+            indexPrice: "104",
+            sourceTime: 5,
+            lastPrice: "102",
+            lastTradeTime: 4,
+        },
+    });
+});
+
+it("rejects delayed prices and queued market orders until a fresh mark arrives", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100"), 2);
+    const stale = engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: "105", indexPrice: "104", sourceTime: 2 },
+        },
+        6000,
+    );
+    expect(stale[0]?.data).toMatchObject({ code: "STALE_PRICE" });
+    const delayed = market(buyer, "buy", "1");
+    expect(engine.apply(delayed, 6001)[0]?.data).toMatchObject({ code: "STALE_PRICE" });
+    expect(engine.depth("BTCUSD").asks).toHaveLength(1);
+    engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: "100", indexPrice: "100", sourceTime: 6002 },
+        },
+        6002,
+    );
+    expect(engine.apply(delayed, 6003)[0]?.data).toMatchObject({ code: "STALE_PRICE" });
+    expect(trades(engine.apply(market(buyer, "buy", "1"), 6004))).toHaveLength(1);
+});
