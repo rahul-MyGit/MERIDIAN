@@ -1,3 +1,4 @@
+import { LiquidationManager } from "./liquidation";
 import { PositionManager } from "./positions";
 import { MatchingEngine } from "./matching";
 import { OrderBook } from "./orderbook";
@@ -26,6 +27,7 @@ export class Engine {
     private readonly accounts = new AccountManager();
     private readonly positions = new PositionManager();
     private readonly matching = new MatchingEngine(this.accounts, this.positions);
+    private readonly liquidations = new LiquidationManager(this.positions, this.matching);
 
     position(accountId: string, marketId: MarketId) {
         const price = this.prices.get(marketId);
@@ -70,7 +72,15 @@ export class Engine {
             return structuredClone(prior.events);
         }
         if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("Invalid processing time");
-        const changes = this.dispatch(command, now);
+        const changes: Change[] = [];
+        for (const change of this.dispatch(command, now)) {
+            changes.push(change);
+            if (change.type === "trade.executed") {
+                const { marketId, price, executedAt } = change.data;
+                this.trades.set(marketId, { price, executedAt });
+                changes.push(this.ticker(marketId));
+            }
+        }
         const events = changes.map((change, index) =>
             engineEvent.parse({
                 ...change,
@@ -130,38 +140,31 @@ export class Engine {
                 ) {
                     return reject("STALE_PRICE", "Price is stale, future-dated or out of order");
                 }
+                let updates: Change[];
                 try {
                     const mark = parseDecimal(price.markPrice);
                     parseDecimal(price.indexPrice);
-                    const updates = this.positions.revalue(price.marketId, mark);
-                    this.prices.set(price.marketId, price);
-                    return [
-                        { type: "price.updated", data: price },
-                        this.ticker(price.marketId),
-                        ...updates,
-                    ];
+                    updates = this.positions.revalue(price.marketId, mark);
                 } catch (error) {
                     if (!(error instanceof RangeError)) throw error;
                     return reject("INVALID_REQUEST", "Unsupported price or PnL precision");
                 }
+                this.prices.set(price.marketId, price);
+                return [
+                    { type: "price.updated", data: price },
+                    this.ticker(price.marketId),
+                    ...updates,
+                    ...this.liquidations.run(command, this.books.get(price.marketId)!, now),
+                ];
             }
             case "order.create": {
                 if (now >= command.expiresAt) return reject("ORDER_EXPIRED", "Submission expired");
-                const changes = this.matching.create(
+                return this.matching.create(
                     command,
                     now,
                     this.books.get(command.data.marketId)!,
                     this.prices.get(command.data.marketId),
                 );
-                const results: Change[] = [];
-                for (const change of changes) {
-                    results.push(change);
-                    if (change.type !== "trade.executed") continue;
-                    const { marketId, price, executedAt } = change.data;
-                    this.trades.set(marketId, { price, executedAt });
-                    results.push(this.ticker(marketId));
-                }
-                return results;
             }
             case "order.cancel":
                 return this.matching.cancel(command, this.books.get(command.data.marketId)!);

@@ -214,6 +214,11 @@ export class MatchingEngine {
         const order = book.lookup(orderId);
         if (!order || order.accountId !== accountId)
             return reject("ORDER_NOT_FOUND", "Order not found");
+        return this.cancelResting(order, book);
+    }
+
+    cancelResting(order: RestingOrder, book: OrderBook): Change[] {
+        const { accountId, orderId } = order;
         const delta = book.cancel(orderId);
         this.risk.adjust(accountId, order.marketId, order.side, -order.remaining);
         this.accounts.reservations.release(orderId);

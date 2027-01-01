@@ -146,6 +146,23 @@ export class ExchangeStreams {
         }
     }
 
+    // Read a bounded page of the durable output log without advancing a
+    // consumer group. Sparse pages can be empty even when a cursor remains.
+    async liquidationHistory(accountId: string, after = "0-0") {
+        const cursor = z
+            .string()
+            .regex(/^\d+-\d+$/)
+            .parse(after);
+        const page = rows.parse(
+            await this.reader.xrange(this.output, "(" + cursor, "+", "COUNT", 100),
+        );
+        const events = decodeEvents(page)
+            .flatMap((entry) => entry.events)
+            .filter((event) => event.type === "liquidation.updated")
+            .filter((event) => event.data.accountId === accountId);
+        return { events, next: page.length === 100 ? page[99]![0] : null };
+    }
+
     async createGroup(group: string) {
         try {
             await this.writer.xgroup("CREATE", this.output, group, "0-0", "MKSTREAM");

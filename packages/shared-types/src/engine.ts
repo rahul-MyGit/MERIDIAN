@@ -2,6 +2,7 @@ import {
     account,
     amount,
     side,
+    signedAmount,
     fill,
     id,
     marketId,
@@ -67,6 +68,20 @@ const event = z.strictObject({
     sequence: z.int().positive(),
 });
 
+export const liquidation = z.strictObject({
+    liquidationId: id,
+    accountId: id,
+    marketId,
+    direction: z.enum(["long", "short"]),
+    markPrice: positiveAmount,
+    quantity: amount,
+    remainingQuantity: amount,
+    realizedPnl: signedAmount,
+    estimatedFee: amount,
+    status: z.enum(["closed", "reduced", "pending"]),
+    tradeIds: z.array(id),
+});
+
 export const engineEvent = z.discriminatedUnion("type", [
     event.extend({
         type: z.literal("depth.updated"),
@@ -78,6 +93,7 @@ export const engineEvent = z.discriminatedUnion("type", [
             quantity: amount,
         }),
     }),
+    event.extend({ type: z.literal("liquidation.updated"), data: liquidation }),
     event.extend({ type: z.literal("ticker.updated"), data: ticker }),
     event.extend({ type: z.literal("price.updated"), data: priceUpdate }),
     event.extend({ type: z.literal("order.updated"), data: order }),

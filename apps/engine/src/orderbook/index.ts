@@ -30,6 +30,7 @@ export class OrderBook {
         sell: new OrderedMap<bigint, Level>([], ascending),
     };
     private readonly orders = new Map<string, RestingOrder>();
+    private readonly accountOrders = new Map<string, Set<string>>();
     private sequence = 0;
 
     constructor(readonly marketId: MarketId) {}
@@ -47,6 +48,11 @@ export class OrderBook {
     lookup(id: string) {
         const order = this.orders.get(id);
         return order && { ...order };
+    }
+
+    forAccount(accountId: string) {
+        const ids = this.accountOrders.get(accountId);
+        return ids ? Array.from(ids, (id) => ({ ...this.orders.get(id)! })) : [];
     }
 
     // Plan the entire match before mutating the tree. Map iteration preserves FIFO within a level.
@@ -80,6 +86,12 @@ export class OrderBook {
         const order = { ...input };
         level.orders.set(orderId, order);
         this.orders.set(orderId, order);
+        let ids = this.accountOrders.get(order.accountId);
+        if (!ids) {
+            ids = new Set();
+            this.accountOrders.set(order.accountId, ids);
+        }
+        ids.add(orderId);
         level.volume += remaining;
         return this.delta(side, price, level.volume);
     }
@@ -97,6 +109,9 @@ export class OrderBook {
         if (!order.remaining) {
             level.orders.delete(orderId);
             this.orders.delete(orderId);
+            const ids = this.accountOrders.get(order.accountId)!;
+            ids.delete(orderId);
+            if (!ids.size) this.accountOrders.delete(order.accountId);
             if (!level.orders.size) levels.eraseElementByKey(price);
         }
         return this.delta(side, price, level.volume);
