@@ -78,11 +78,42 @@ export const liquidation = z.strictObject({
     remainingQuantity: amount,
     realizedPnl: signedAmount,
     estimatedFee: amount,
+    collectedFee: amount,
+    remainingDeficit: amount,
+    adlQuantity: amount,
     status: z.enum(["closed", "reduced", "pending"]),
     tradeIds: z.array(id),
 });
 
+export const deleveraging = z.strictObject({
+    executionId: id,
+    accountId: id,
+    marketId,
+    role: z.enum(["bankrupt", "counterparty"]),
+    quantity: positiveAmount,
+    markPrice: positiveAmount,
+    realizedPnl: signedAmount,
+    netPnl: signedAmount,
+    insurance: amount,
+    haircut: amount,
+    remainingQuantity: amount,
+});
+
 export const engineEvent = z.discriminatedUnion("type", [
+    event.extend({ type: z.literal("adl.executed"), data: deleveraging }),
+    event.extend({
+        type: z.literal("insurance.paid"),
+        data: z.strictObject({ accountId: id, marketId, executionId: id, amount: positiveAmount }),
+    }),
+    event.extend({
+        type: z.literal("fee.charged"),
+        data: z.strictObject({
+            accountId: id,
+            tradeId: id,
+            role: z.enum(["maker", "taker", "liquidation"]),
+            amount: positiveAmount,
+        }),
+    }),
     event.extend({
         type: z.literal("depth.updated"),
         data: z.strictObject({

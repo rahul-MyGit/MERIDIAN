@@ -1,3 +1,7 @@
+import { Deleveraging } from "./adl";
+import type { AccountManager } from "../accounts";
+import { deficit } from "./deficit";
+import { fee } from "../fees";
 import { divide, formatDecimal, parseDecimal, scale } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
 import type { PriceUpdate } from "@meridian/types";
@@ -8,13 +12,17 @@ import type { PositionManager, OpenPosition } from "../positions";
 import { assess, markets, maxOrderNotional } from "../risk";
 
 type Trigger = Pick<EngineCommand, "commandId" | "correlationId">;
-const feeBps = 25n;
 
 export class LiquidationManager {
+    private readonly adl: Deleveraging;
     constructor(
         private readonly positions: PositionManager,
         private readonly matching: MatchingEngine,
-    ) {}
+        private readonly feeBps: number,
+        private readonly accounts: AccountManager,
+    ) {
+        this.adl = new Deleveraging(positions, accounts, matching);
+    }
 
     run(command: Trigger, price: PriceUpdate, book: OrderBook, now: number): Change[] {
         const { marketId, markPrice } = price;
@@ -55,6 +63,7 @@ export class LiquidationManager {
         const changes: Change[] = [];
         const tradeIds: string[] = [];
         let cost = 0n;
+        let collected = 0n;
         let current: OpenPosition | undefined = initial;
         while (current) {
             const risk = assess(current, mark);
@@ -96,18 +105,31 @@ export class LiquidationManager {
                 now,
                 book,
                 price,
+                true,
             );
             const trade = events.find((event) => event.type === "trade.executed");
             if (!trade) break;
-            changes.push(...events);
+            for (const event of events) {
+                if (event.type === "fee.charged" && event.data.role === "liquidation")
+                    collected += parseDecimal(event.data.amount);
+                changes.push(event);
+            }
             tradeIds.push(trade.data.tradeId);
             cost += parseDecimal(trade.data.price) * parseDecimal(trade.data.quantity);
             current = this.positions.get(accountId, marketId);
         }
-        const remaining = current?.quantity ?? 0n;
         const basis = initial.cost - (current?.cost ?? 0n);
         const proceeds = divide(cost, scale, "nearest");
-        const pnl = selling ? proceeds - basis : basis - proceeds;
+        let pnl = selling ? proceeds - basis : basis - proceeds;
+        let adlQuantity = 0n;
+        if (current && -assess(current, mark).equity > this.accounts.insuranceAvailable()) {
+            const result = this.adl.run(current, mark, liquidationId, book);
+            for (const change of result.changes) changes.push(change);
+            pnl += result.pnl;
+            adlQuantity = result.quantity;
+            current = this.positions.get(accountId, marketId);
+        }
+        const remaining = current?.quantity ?? 0n;
         changes.push({
             type: "liquidation.updated",
             data: {
@@ -117,9 +139,14 @@ export class LiquidationManager {
                 direction,
                 markPrice: price.markPrice,
                 quantity: formatDecimal(initial.quantity - remaining),
+                adlQuantity: formatDecimal(adlQuantity),
                 remainingQuantity: formatDecimal(remaining),
                 realizedPnl: formatDecimal(pnl),
-                estimatedFee: formatDecimal(divide(cost * feeBps, scale * 10000n, "ceil")),
+                remainingDeficit: formatDecimal(
+                    current ? deficit(0n, assess(current, mark).equity) : 0n,
+                ),
+                estimatedFee: formatDecimal(fee(cost, this.feeBps)),
+                collectedFee: formatDecimal(collected),
                 status: !current ? "closed" : assess(current, mark).unsafe ? "pending" : "reduced",
                 tradeIds,
             },

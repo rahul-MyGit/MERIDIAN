@@ -3,7 +3,7 @@ import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared
 import { ExchangeStreams } from "@meridian/redis";
 import { Engine } from "./src/engine";
 import { EngineRunner } from "./src/runner";
-import { headers, credit, limit } from "./order-fixtures";
+import { headers, credit, limit, noFees } from "./order-fixtures";
 
 const buyer = createId();
 const seller = createId();
@@ -29,7 +29,7 @@ function opening() {
 }
 
 function setup() {
-    const engine = new Engine(true);
+    const engine = new Engine(true, undefined, { ...noFees, liquidation: 25 });
     for (const command of opening()) engine.apply(command, 1);
     return engine;
 }
@@ -41,8 +41,8 @@ function outcomes(events: EngineEvent[]) {
 }
 
 it.each([
-    ["buy", "90.45", buyer, "-9", "0.2275", "91", "long", "991"],
-    ["sell", "109.46", seller, "-9", "0.2725", "109", "short", "991"],
+    ["buy", "90.45", buyer, "-9", "0.2275", "91", "long", "990.7725"],
+    ["sell", "109.46", seller, "-9", "0.2725", "109", "short", "990.7275"],
 ] as const)(
     "closes against a resting %s on a fractional mark and replays once",
     (side, price, id, pnl, fee, rest, direction, balance) => {
@@ -59,6 +59,7 @@ it.each([
                 remainingQuantity: "0",
                 realizedPnl: pnl,
                 estimatedFee: fee,
+                collectedFee: fee,
             },
         ]);
         const fills = events.filter((event) => event.type === "trade.executed");
@@ -67,6 +68,7 @@ it.each([
             events.filter((event) => event.type === "ticker.updated").at(-1)?.data.lastPrice,
         ).toBe(rest);
         expect(engine.apply(command, 4)).toEqual(events);
+        expect(engine.feeBalances().insurance).toBe(fee);
         expect(engine.balance(id)).toMatchObject({ available: balance, positionMargin: "0" });
         expect(engine.position(id, "BTCUSD")).toBeUndefined();
         expect(outcomes(engine.apply(mark(price, 5), 5))).toEqual([]);
@@ -99,7 +101,7 @@ it("cancels only affected orders, leaves a thin fill pending and retries at a fr
     ]);
     expect(engine.balance(buyer).reserved).toBe("100");
     expect(engine.depth("ETHUSD").bids).toHaveLength(1);
-    expect(outcomes(engine.apply(mark("89", 4), 4))).toMatchObject([
+    expect(outcomes(engine.apply(mark("90", 4), 4))).toMatchObject([
         { status: "pending", quantity: "0", estimatedFee: "0" },
     ]);
     engine.apply(limit(maker, "buy", "90", "0.8"), 5);
@@ -110,7 +112,7 @@ it("cancels only affected orders, leaves a thin fill pending and retries at a fr
 });
 
 it("stops after a partial reduction restores maintenance in a lower tier", () => {
-    const engine = new Engine(true);
+    const engine = new Engine(true, undefined, { ...noFees, liquidation: 25 });
     for (const id of [buyer, seller, maker]) engine.apply(credit(id, "200000"), 1);
     engine.apply(mark("1000", 1), 1);
     engine.apply(limit(seller, "sell", "1000", "100", 10), 2);
@@ -124,12 +126,12 @@ it("stops after a partial reduction restores maintenance in a lower tier", () =>
     engine.reconcile();
 });
 
-it("keeps uncovered losses pending without charging the wallet on a gap", () => {
+it("deleverages across a gap without charging the wallet", () => {
     const engine = setup();
     engine.apply(limit(maker, "buy", "80"), 2);
     expect(outcomes(engine.apply(mark("79", 3), 6000))).toEqual([]);
     expect(outcomes(engine.apply(mark("79", 6001), 6001))).toMatchObject([
-        { status: "pending", quantity: "0", tradeIds: [] },
+        { status: "closed", quantity: "1", adlQuantity: "1", tradeIds: [] },
     ]);
     expect(engine.balance(buyer).available).toBe("990");
     expect(engine.depth("BTCUSD").bids).toHaveLength(1);

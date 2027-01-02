@@ -1,3 +1,4 @@
+import { deficit } from "./liquidation/deficit";
 import { divide, formatDecimal, parseDecimal, scale, toSteps } from "@meridian/math";
 import type { MarketId, OrderRequest, Order } from "@meridian/types";
 import type { OpenPosition } from "./positions";
@@ -127,7 +128,7 @@ export function checkFill(
     released: bigint,
     pnl: bigint,
 ) {
-    if (pnl < -released) return "Loss exceeds isolated margin";
+    if (deficit(released, pnl) > 0n) return "Loss exceeds isolated margin";
     if (!next) return;
     if (current && next.direction === current.direction && next.quantity < current.quantity) return;
     if (current && assess(current, mark).unsafe) return "Position below maintenance";

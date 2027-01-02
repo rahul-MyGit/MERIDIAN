@@ -1,4 +1,4 @@
-import { headers, credit, limit } from "./order-fixtures";
+import { headers, credit, limit, noFees } from "./order-fixtures";
 import { expect, it } from "vitest";
 import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
 import { ExchangeStreams } from "@meridian/redis";
@@ -38,7 +38,7 @@ function cancel(accountId: string, orderId: string): EngineCommand {
 }
 
 function setup() {
-    const engine = new Engine(true);
+    const engine = new Engine(true, undefined, noFees);
     for (const id of [buyer, seller, other]) engine.apply(credit(id), 1);
     engine.apply(
         {

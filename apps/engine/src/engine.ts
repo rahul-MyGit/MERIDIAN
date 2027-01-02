@@ -1,3 +1,4 @@
+import { loadFeeConfig } from "@meridian/config";
 import { FundingManager } from "./funding";
 import type { loadFundingConfig } from "@meridian/config";
 import { LiquidationManager } from "./liquidation";
@@ -28,8 +29,8 @@ export class Engine {
 
     private readonly accounts = new AccountManager();
     private readonly positions = new PositionManager();
-    private readonly matching = new MatchingEngine(this.accounts, this.positions);
-    private readonly liquidations = new LiquidationManager(this.positions, this.matching);
+    private readonly matching: MatchingEngine;
+    private readonly liquidations: LiquidationManager;
 
     position(accountId: string, marketId: MarketId) {
         const price = this.prices.get(marketId);
@@ -46,15 +47,28 @@ export class Engine {
         return this.accounts.read(accountId);
     }
 
+    feeBalances() {
+        return this.accounts.totals();
+    }
+
     reconcile() {
-        return this.accounts.reconcile(this.positions.margins());
+        const { margins, clearing } = this.positions.collateral();
+        return this.accounts.reconcile(margins, clearing);
     }
 
     private readonly funding: FundingManager;
     constructor(
         private readonly allowDemoCredits = false,
         config?: ReturnType<typeof loadFundingConfig>,
+        fees = loadFeeConfig(),
     ) {
+        this.matching = new MatchingEngine(this.accounts, this.positions, fees);
+        this.liquidations = new LiquidationManager(
+            this.positions,
+            this.matching,
+            fees.liquidation,
+            this.accounts,
+        );
         this.funding = new FundingManager(this.accounts, this.positions, config);
     }
 

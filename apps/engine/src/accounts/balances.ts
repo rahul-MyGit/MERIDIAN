@@ -87,6 +87,16 @@ export class BalanceManager {
             throw new Error("Funding settlement mismatch");
     }
 
+    pay(key: string, from: string, to: string, amount: bigint) {
+        if (amount <= 0n || from === to) throw new Error("Invalid payment");
+        const posted = this.transfer(
+            key,
+            { accountId: from, bucket: "available", amount: -amount },
+            { accountId: to, bucket: "available", amount },
+        );
+        if (!posted) throw new Error("Payment mismatch");
+    }
+
     private transfer(key: string, debit: Entry, credit: Entry) {
         const previous = this.journal.get(key);
         if (previous) {
@@ -121,7 +131,7 @@ export class BalanceManager {
         return true;
     }
 
-    reconcile(held: Map<string, bigint>, margins?: Map<string, bigint>) {
+    reconcile(held: Map<string, bigint>, margins?: Map<string, bigint>, expectedClearing?: bigint) {
         const totals = new Map<string, Balance>();
         for (const entries of this.journal.values()) {
             if (entries[0].amount + entries[1].amount !== 0n) throw new Error("Unbalanced journal");
@@ -131,7 +141,16 @@ export class BalanceManager {
                 totals.set(entry.accountId, balance);
             }
         }
+        if (
+            expectedClearing !== undefined &&
+            (this.balances.get(clearing)?.available ?? 0n) !== expectedClearing
+        )
+            throw new Error("PnL clearing mismatch");
+        let net = 0n;
         for (const [id, balance] of this.balances) {
+            net += balance.available + balance.reserved + balance.positionMargin;
+            if (id !== treasury && id !== clearing && balance.available < 0n)
+                throw new Error("Negative account balance");
             const total = totals.get(id);
             if (
                 !total ||
@@ -144,6 +163,7 @@ export class BalanceManager {
                 throw new Error("Account reconciliation failed");
             }
         }
+        if (net !== 0n) throw new Error("Collateral not conserved");
         return this.journal.size;
     }
 }

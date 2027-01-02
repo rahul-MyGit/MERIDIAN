@@ -31,3 +31,5 @@ export function limit(
         },
     };
 }
+
+export const noFees = { maker: 0, taker: 0, liquidation: 0 };
