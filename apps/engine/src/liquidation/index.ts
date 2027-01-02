@@ -1,3 +1,4 @@
+import { deficit } from "./deficit";
 import { fee } from "../fees";
 import { divide, formatDecimal, parseDecimal, scale } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
@@ -126,6 +127,9 @@ export class LiquidationManager {
                 quantity: formatDecimal(initial.quantity - remaining),
                 remainingQuantity: formatDecimal(remaining),
                 realizedPnl: formatDecimal(pnl),
+                remainingDeficit: formatDecimal(
+                    current ? deficit(0n, assess(current, mark).equity) : 0n,
+                ),
                 estimatedFee: formatDecimal(fee(cost, this.feeBps)),
                 collectedFee: formatDecimal(collected),
                 status: !current ? "closed" : assess(current, mark).unsafe ? "pending" : "reduced",
