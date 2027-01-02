@@ -52,3 +52,18 @@ it("reserves maker fees, charges fills and refunds the cancelled remainder", () 
     expect(engine.balance(seller).available).toBe("899.98");
     engine.reconcile();
 });
+
+it("checks taker fees before mutating the book and charges retries once", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "10", 2), 2);
+    expect(engine.apply(limit(buyer, "buy", "100", "10"), 3)[0]?.data).toMatchObject({
+        code: "INSUFFICIENT_MARGIN",
+    });
+    expect(engine.feeBalances().maker).toBe("0");
+    const request = limit(buyer, "buy", "100", "10", 2);
+    const result = engine.apply(request, 4);
+    expect(engine.apply(request, 5)).toEqual(result);
+    expect(engine.feeBalances().taker).toBe("0.5");
+    expect(engine.balance(buyer).available).toBe("499.5");
+    engine.reconcile();
+});

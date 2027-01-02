@@ -42,6 +42,7 @@ export class SettlementPlan {
 
     fill(party: Party, price: bigint, quantity: bigint, makerCost?: bigint) {
         const { accountId, orderId, side, leverage } = party;
+        const takerFee = makerCost === undefined ? fee(price * quantity, this.fees.taker) : 0n;
         const makerFee = makerCost === undefined ? 0n : fee(price * quantity, this.fees.maker);
         const prior = this.projected.get(accountId);
         const current = prior ? prior.next : this.positions.get(accountId, this.marketId);
@@ -64,7 +65,7 @@ export class SettlementPlan {
         this.costs.set(orderId, cost);
         const projection = {
             next: result.next,
-            availableChange: (prior?.availableChange ?? 0n) + released + result.pnl,
+            availableChange: (prior?.availableChange ?? 0n) + released + result.pnl - takerFee,
             pnl: (prior?.pnl ?? 0n) + result.pnl,
         };
         this.projected.set(accountId, projection);
@@ -73,6 +74,7 @@ export class SettlementPlan {
             accountId,
             orderId,
             makerFee,
+            takerFee,
             cost,
             consumed,
             released,
@@ -125,6 +127,8 @@ export class SettlementPlan {
         accounts.settle(accountId, tradeId, released, pnl);
         this.positions.apply(accountId, this.marketId, next);
         const changes: Change[] = updates.map((data) => ({ type: "position.updated", data }));
+        if (fill.takerFee)
+            changes.push(accounts.collect(accountId, tradeId, "taker", fill.takerFee));
         if (fill.makerFee) {
             accounts.reservations.releaseFee(orderId, tradeId, fill.makerFee);
             changes.push(accounts.collect(accountId, tradeId, "maker", fill.makerFee));
