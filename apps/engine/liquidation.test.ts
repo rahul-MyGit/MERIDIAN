@@ -30,7 +30,7 @@ function opening() {
 }
 
 function setup() {
-    const engine = new Engine(true, undefined, noFees);
+    const engine = new Engine(true, undefined, { ...noFees, liquidation: 25 });
     for (const command of opening()) engine.apply(command, 1);
     return engine;
 }
@@ -42,8 +42,8 @@ function outcomes(events: EngineEvent[]) {
 }
 
 it.each([
-    ["buy", "90.45", buyer, "-9", "0.2275", "91", "long", "991"],
-    ["sell", "109.46", seller, "-9", "0.2725", "109", "short", "991"],
+    ["buy", "90.45", buyer, "-9", "0.2275", "91", "long", "990.7725"],
+    ["sell", "109.46", seller, "-9", "0.2725", "109", "short", "990.7275"],
 ] as const)(
     "closes against a resting %s on a fractional mark and replays once",
     (side, price, id, pnl, fee, rest, direction, balance) => {
@@ -60,6 +60,7 @@ it.each([
                 remainingQuantity: "0",
                 realizedPnl: pnl,
                 estimatedFee: fee,
+                collectedFee: fee,
             },
         ]);
         const fills = events.filter((event) => event.type === "trade.executed");
@@ -68,6 +69,7 @@ it.each([
             events.filter((event) => event.type === "ticker.updated").at(-1)?.data.lastPrice,
         ).toBe(rest);
         expect(engine.apply(command, 4)).toEqual(events);
+        expect(engine.feeBalances().insurance).toBe(fee);
         expect(engine.balance(id)).toMatchObject({ available: balance, positionMargin: "0" });
         expect(engine.position(id, "BTCUSD")).toBeUndefined();
         expect(outcomes(engine.apply(mark(price, 5), 5))).toEqual([]);
@@ -111,7 +113,7 @@ it("cancels only affected orders, leaves a thin fill pending and retries at a fr
 });
 
 it("stops after a partial reduction restores maintenance in a lower tier", () => {
-    const engine = new Engine(true, undefined, noFees);
+    const engine = new Engine(true, undefined, { ...noFees, liquidation: 25 });
     for (const id of [buyer, seller, maker]) engine.apply(credit(id, "200000"), 1);
     engine.apply(mark("1000", 1), 1);
     engine.apply(limit(seller, "sell", "1000", "100", 10), 2);

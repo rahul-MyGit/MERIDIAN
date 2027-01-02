@@ -1,3 +1,4 @@
+import { fee } from "../fees";
 import { divide, formatDecimal, parseDecimal, scale } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
 import type { PriceUpdate } from "@meridian/types";
@@ -8,12 +9,12 @@ import type { PositionManager, OpenPosition } from "../positions";
 import { assess, markets, maxOrderNotional } from "../risk";
 
 type Trigger = Pick<EngineCommand, "commandId" | "correlationId">;
-const feeBps = 25n;
 
 export class LiquidationManager {
     constructor(
         private readonly positions: PositionManager,
         private readonly matching: MatchingEngine,
+        private readonly feeBps: number,
     ) {}
 
     run(command: Trigger, price: PriceUpdate, book: OrderBook, now: number): Change[] {
@@ -55,6 +56,7 @@ export class LiquidationManager {
         const changes: Change[] = [];
         const tradeIds: string[] = [];
         let cost = 0n;
+        let collected = 0n;
         let current: OpenPosition | undefined = initial;
         while (current) {
             const risk = assess(current, mark);
@@ -96,10 +98,15 @@ export class LiquidationManager {
                 now,
                 book,
                 price,
+                true,
             );
             const trade = events.find((event) => event.type === "trade.executed");
             if (!trade) break;
-            changes.push(...events);
+            for (const event of events) {
+                if (event.type === "fee.charged" && event.data.role === "liquidation")
+                    collected += parseDecimal(event.data.amount);
+                changes.push(event);
+            }
             tradeIds.push(trade.data.tradeId);
             cost += parseDecimal(trade.data.price) * parseDecimal(trade.data.quantity);
             current = this.positions.get(accountId, marketId);
@@ -119,7 +126,8 @@ export class LiquidationManager {
                 quantity: formatDecimal(initial.quantity - remaining),
                 remainingQuantity: formatDecimal(remaining),
                 realizedPnl: formatDecimal(pnl),
-                estimatedFee: formatDecimal(divide(cost * feeBps, scale * 10000n, "ceil")),
+                estimatedFee: formatDecimal(fee(cost, this.feeBps)),
+                collectedFee: formatDecimal(collected),
                 status: !current ? "closed" : assess(current, mark).unsafe ? "pending" : "reduced",
                 tradeIds,
             },

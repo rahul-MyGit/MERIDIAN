@@ -54,7 +54,13 @@ export class MatchingEngine {
         private readonly fees: FeeSchedule,
     ) {}
 
-    create(command: Create, now: number, book: OrderBook, price?: Price): Change[] {
+    create(
+        command: Create,
+        now: number,
+        book: OrderBook,
+        price?: Price,
+        liquidation = false,
+    ): Change[] {
         const { accountId, commandId, data } = command;
         const { marketId, leverage, clientOrderId } = data;
         const key = accountId + "/" + clientOrderId;
@@ -102,7 +108,13 @@ export class MatchingEngine {
             return reject("INVALID_REQUEST", "Execution notional exceeds limit");
 
         const orderId = recordId(commandId, "order");
-        const settlement = new SettlementPlan(this.positions, marketId, mark, this.fees);
+        const settlement = new SettlementPlan(
+            this.positions,
+            marketId,
+            mark,
+            this.fees,
+            liquidation,
+        );
         const taker = { accountId, orderId, leverage, side: data.side };
         const matches = [];
         let hold: bigint;

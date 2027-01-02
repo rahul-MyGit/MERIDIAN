@@ -78,6 +78,7 @@ export const liquidation = z.strictObject({
     remainingQuantity: amount,
     realizedPnl: signedAmount,
     estimatedFee: amount,
+    collectedFee: amount,
     status: z.enum(["closed", "reduced", "pending"]),
     tradeIds: z.array(id),
 });
@@ -88,7 +89,7 @@ export const engineEvent = z.discriminatedUnion("type", [
         data: z.strictObject({
             accountId: id,
             tradeId: id,
-            role: z.enum(["maker", "taker"]),
+            role: z.enum(["maker", "taker", "liquidation"]),
             amount: positiveAmount,
         }),
     }),

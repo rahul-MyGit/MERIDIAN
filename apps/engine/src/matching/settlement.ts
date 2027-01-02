@@ -1,6 +1,6 @@
 import { fee, type FeeSchedule } from "../fees";
 import { checkFill } from "../risk";
-import { divide, scale } from "@meridian/math";
+import { divide, scale, formatDecimal } from "@meridian/math";
 import type { MarketId, Order } from "@meridian/types";
 import type { AccountManager } from "../accounts";
 import type { Change } from "../events";
@@ -38,11 +38,14 @@ export class SettlementPlan {
         private readonly marketId: MarketId,
         private readonly mark: bigint,
         private readonly fees: FeeSchedule,
+        private readonly liquidation: boolean,
     ) {}
 
     fill(party: Party, price: bigint, quantity: bigint, makerCost?: bigint) {
         const { accountId, orderId, side, leverage } = party;
-        const takerFee = makerCost === undefined ? fee(price * quantity, this.fees.taker) : 0n;
+        const forced = this.liquidation && makerCost === undefined;
+        const takerFee =
+            !forced && makerCost === undefined ? fee(price * quantity, this.fees.taker) : 0n;
         const makerFee = makerCost === undefined ? 0n : fee(price * quantity, this.fees.maker);
         const prior = this.projected.get(accountId);
         const current = prior ? prior.next : this.positions.get(accountId, this.marketId);
@@ -60,12 +63,16 @@ export class SettlementPlan {
             opening,
             this.mark,
         );
+        const proceeds = result.released + result.pnl;
+        const estimate = forced ? fee(price * quantity, this.fees.liquidation) : 0n;
+        const liquidationFee = proceeds <= 0n ? 0n : estimate < proceeds ? estimate : proceeds;
         this.violation ??= checkFill(current, result.next, this.mark, result.released, result.pnl);
         const released = result.released + consumed - opening;
         this.costs.set(orderId, cost);
         const projection = {
             next: result.next,
-            availableChange: (prior?.availableChange ?? 0n) + released + result.pnl - takerFee,
+            availableChange:
+                (prior?.availableChange ?? 0n) + released + result.pnl - takerFee - liquidationFee,
             pnl: (prior?.pnl ?? 0n) + result.pnl,
         };
         this.projected.set(accountId, projection);
@@ -73,6 +80,7 @@ export class SettlementPlan {
         return {
             accountId,
             orderId,
+            liquidationFee,
             makerFee,
             takerFee,
             cost,
@@ -127,6 +135,18 @@ export class SettlementPlan {
         accounts.settle(accountId, tradeId, released, pnl);
         this.positions.apply(accountId, this.marketId, next);
         const changes: Change[] = updates.map((data) => ({ type: "position.updated", data }));
+        if (fill.liquidationFee) {
+            accounts.insure(accountId, tradeId, fill.liquidationFee);
+            changes.push({
+                type: "fee.charged",
+                data: {
+                    accountId,
+                    tradeId,
+                    role: "liquidation",
+                    amount: formatDecimal(fill.liquidationFee),
+                },
+            });
+        }
         if (fill.takerFee)
             changes.push(accounts.collect(accountId, tradeId, "taker", fill.takerFee));
         if (fill.makerFee) {
