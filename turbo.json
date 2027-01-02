@@ -16,7 +16,8 @@
         "MERIDIAN_REDIS_PORT",
         "MERIDIAN_FEED",
         "MERIDIAN_SIM_*",
-        "MERIDIAN_FUNDING_*"
+        "MERIDIAN_FUNDING_*",
+        "MERIDIAN_*_BPS"
       ]
     },
     "start": {
@@ -28,7 +29,8 @@
         "MERIDIAN_REDIS_PORT",
         "MERIDIAN_FEED",
         "MERIDIAN_SIM_*",
-        "MERIDIAN_FUNDING_*"
+        "MERIDIAN_FUNDING_*",
+        "MERIDIAN_*_BPS"
       ]
     }
   }

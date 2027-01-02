@@ -43,3 +43,12 @@ export function loadFundingConfig(env: Record<string, string | undefined> = proc
             .parse(env.MERIDIAN_FUNDING_CAP_BPS ?? 75),
     };
 }
+
+export function loadFeeConfig(env: Record<string, string | undefined> = process.env) {
+    const bps = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0).max(10000));
+    return {
+        maker: bps.parse(env.MERIDIAN_MAKER_BPS ?? "2"),
+        taker: bps.parse(env.MERIDIAN_TAKER_BPS ?? "5"),
+        liquidation: bps.parse(env.MERIDIAN_LIQUIDATION_BPS ?? "25"),
+    };
+}
