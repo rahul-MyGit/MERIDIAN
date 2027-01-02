@@ -148,7 +148,7 @@ export class ExchangeStreams {
 
     // Read a bounded page of the durable output log without advancing a
     // consumer group. Sparse pages can be empty even when a cursor remains.
-    async liquidationHistory(accountId: string, after = "0-0") {
+    private async history(after: string) {
         const cursor = z
             .string()
             .regex(/^\d+-\d+$/)
@@ -156,11 +156,30 @@ export class ExchangeStreams {
         const page = rows.parse(
             await this.reader.xrange(this.output, "(" + cursor, "+", "COUNT", 100),
         );
-        const events = decodeEvents(page)
-            .flatMap((entry) => entry.events)
-            .filter((event) => event.type === "liquidation.updated")
-            .filter((event) => event.data.accountId === accountId);
-        return { events, next: page.length === 100 ? page[99]![0] : null };
+        return {
+            events: decodeEvents(page).flatMap((entry) => entry.events),
+            next: page.length === 100 ? page[99]![0] : null,
+        };
+    }
+
+    async liquidationHistory(accountId: string, after = "0-0") {
+        const { events, next } = await this.history(after);
+        return {
+            events: events
+                .filter((event) => event.type === "liquidation.updated")
+                .filter((event) => event.data.accountId === accountId),
+            next,
+        };
+    }
+
+    async fundingHistory(accountId: string, after = "0-0") {
+        const { events, next } = await this.history(after);
+        return {
+            events: events
+                .filter((event) => event.type === "funding.payment")
+                .filter((event) => event.data.accountId === accountId),
+            next,
+        };
     }
 
     async createGroup(group: string) {

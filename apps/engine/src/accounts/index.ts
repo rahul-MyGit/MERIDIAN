@@ -21,6 +21,10 @@ export class AccountManager {
         this.balances.settle(accountId, tradeId, released, pnl);
     }
 
+    postFunding(transactionId: string, accountId: string, delta: bigint) {
+        this.balances.postFunding(transactionId, accountId, delta);
+    }
+
     reconcile(margins?: Map<string, bigint>) {
         return this.balances.reconcile(this.reservations.totals(), margins);
     }

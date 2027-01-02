@@ -109,3 +109,31 @@ it("reconnects when one market stalls and ignores messages from a retired socket
     }
     expect(sockets[2]?.close).toHaveBeenCalledOnce();
 });
+
+it("publishes funding after the boundary price once per market", async () => {
+    const inputs: EngineCommand[] = [];
+    const publisher = new PricePublisher(async (command) => {
+        inputs.push(command);
+        return "1-0";
+    }, 1000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(3001);
+    try {
+        for (const time of [999, 1000, 1001, 3001])
+            await publisher.publish(decodePrice(frame("BTCUSDT", time))!);
+        await publisher.publish(decodePrice(frame("ETHUSDT", 3001))!);
+        expect(inputs.map((command) => command.type)).toEqual([
+            "price.update",
+            "price.update",
+            "funding.settle",
+            "price.update",
+            "price.update",
+            "funding.settle",
+            "price.update",
+            "funding.settle",
+        ]);
+        expect(inputs[5]?.data).toMatchObject({ marketId: "BTCUSD", settlementTime: 3000 });
+        expect(inputs[7]?.data).toMatchObject({ marketId: "ETHUSD", settlementTime: 3000 });
+    } finally {
+        clock.mockRestore();
+    }
+});

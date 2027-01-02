@@ -28,7 +28,7 @@ bun run infra:up
 bun run --cwd apps/engine serve
 ```
 
-The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. Fresh marks trigger automatic paper liquidations. The public API, trading interface and funding are still in development.
+The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. Fresh marks trigger automatic paper liquidations. The feed schedules paper funding through that same command stream. The public API and trading interface are still in development.
 
 ### Start a price feed
 
@@ -115,6 +115,16 @@ Maintenance applies progressively to marked notional. The first $50,000 costs 0.
 
 `Engine.risk(accountId, marketId)` reports equity, maintenance, and the first adverse price ticks at which equity reaches maintenance or zero. A position at or below maintenance can still reduce within its isolated margin. Use a fresh Redis namespace when upgrading because older order decisions can differ on replay.
 
+### Paper funding
+
+Run the engine and one price feed with the same settings. The feed submits `funding.settle` after the first mark of each UTC interval. The default interval is eight hours (`MERIDIAN_FUNDING_INTERVAL_MS=28800000`). The default cap is ±0.75% per interval (`MERIDIAN_FUNDING_CAP_BPS=75`). Use intervals from 1,000 to 86,400,000 ms and caps from 0 to 10,000 basis points. Keep settings fixed for replay and use a fresh Redis namespace when changing them.
+
+The engine time-weights `(mark − index) / index` using source timestamps, then caps the average. Open positions at the settlement command pay or receive funding based on the latest fresh mark. For example, a positive 0.1% rate on $10,000 of notional transfers $10 from long margin to short margin. Negative rates reverse the transfer. The simulator uses identical marks and indexes, so its rate is zero.
+
+The engine settles each market and boundary once. It records missed windows, incomplete price coverage and gaps over five seconds without backcharging. If a payer lacks isolated margin or a credit would exceed the balance limit, the entire market interval is skipped. Payment totals balance before any transfer. The engine checks liquidation risk again after applying payments.
+
+Redis stores `funding.settled`, `funding.skipped` and signed `funding.payment` events. Read account payments with `ExchangeStreams.fundingHistory(accountId, after)` and follow the cursor until null. PostgreSQL projection is pending.
+
 ### Paper liquidations
 
 On each fresh mark, the engine checks indexed long and short thresholds against exact isolated equity. It cancels all affected traders’ resting orders in that market before matching any liquidation. Orders in other markets stay open.
@@ -129,7 +139,7 @@ The summary includes fill IDs, realized PnL, remaining size and a provisional fe
 
 Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. A resting order that fails risk checks after a price move can block matching until the trader cancels it or conditions recover.
 
-A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Fee collection and funding are pending.
+A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Trading fee collection is pending.
 
 Use a fresh Redis environment for this engine version. Replaying older fills against saved event batches can conflict because fills now emit position events.
 

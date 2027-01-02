@@ -26,3 +26,20 @@ export function loadDatabaseConfig(env: Record<string, string | undefined> = pro
 export function loadRedisConfig(env: Record<string, string | undefined> = process.env) {
     return { port: port.parse(env.MERIDIAN_REDIS_PORT || "56380") };
 }
+
+export function loadFundingConfig(env: Record<string, string | undefined> = process.env) {
+    return {
+        intervalMs: z.coerce
+            .number()
+            .int()
+            .min(1000)
+            .max(86400000)
+            .parse(env.MERIDIAN_FUNDING_INTERVAL_MS ?? 28800000),
+        capBps: z.coerce
+            .number()
+            .int()
+            .min(0)
+            .max(10000)
+            .parse(env.MERIDIAN_FUNDING_CAP_BPS ?? 75),
+    };
+}

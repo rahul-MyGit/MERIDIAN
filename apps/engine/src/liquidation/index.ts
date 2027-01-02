@@ -1,12 +1,13 @@
 import { divide, formatDecimal, parseDecimal, scale } from "@meridian/math";
 import type { EngineCommand } from "@meridian/shared-types";
+import type { PriceUpdate } from "@meridian/types";
 import { recordId, type Change } from "../events";
 import type { MatchingEngine } from "../matching";
 import type { OrderBook } from "../orderbook";
 import type { PositionManager, OpenPosition } from "../positions";
 import { assess, markets, maxOrderNotional } from "../risk";
 
-type Update = Extract<EngineCommand, { type: "price.update" }>;
+type Trigger = Pick<EngineCommand, "commandId" | "correlationId">;
 const feeBps = 25n;
 
 export class LiquidationManager {
@@ -15,8 +16,8 @@ export class LiquidationManager {
         private readonly matching: MatchingEngine,
     ) {}
 
-    run(command: Update, book: OrderBook, now: number): Change[] {
-        const { marketId, markPrice } = command.data;
+    run(command: Trigger, price: PriceUpdate, book: OrderBook, now: number): Change[] {
+        const { marketId, markPrice } = price;
         const mark = parseDecimal(markPrice);
         const lookup = (id: string) => this.positions.get(id, marketId);
         const unsafe = this.positions.liquidationIndex.unsafe(marketId, mark, lookup);
@@ -32,7 +33,7 @@ export class LiquidationManager {
         for (const id of unsafe) {
             const state = lookup(id);
             if (state && assess(state, mark).unsafe) {
-                for (const change of this.close(command, book, now, state, mark))
+                for (const change of this.close(command, price, book, now, state, mark))
                     changes.push(change);
             }
         }
@@ -40,7 +41,8 @@ export class LiquidationManager {
     }
 
     private close(
-        command: Update,
+        command: Trigger,
+        price: PriceUpdate,
         book: OrderBook,
         now: number,
         initial: OpenPosition,
@@ -93,7 +95,7 @@ export class LiquidationManager {
                 },
                 now,
                 book,
-                command.data,
+                price,
             );
             const trade = events.find((event) => event.type === "trade.executed");
             if (!trade) break;
@@ -113,7 +115,7 @@ export class LiquidationManager {
                 accountId,
                 marketId,
                 direction,
-                markPrice: command.data.markPrice,
+                markPrice: price.markPrice,
                 quantity: formatDecimal(initial.quantity - remaining),
                 remainingQuantity: formatDecimal(remaining),
                 realizedPnl: formatDecimal(pnl),

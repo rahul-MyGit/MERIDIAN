@@ -68,7 +68,10 @@ export function simulation(prices: Record<MarketId, string>, sourceTime: number)
 
 export class PricePublisher {
     private readonly latest = new Map<MarketId, number>();
-    constructor(private readonly submit: (command: EngineCommand) => Promise<string>) {}
+    constructor(
+        private readonly submit: (command: EngineCommand) => Promise<string>,
+        private readonly fundingInterval?: number,
+    ) {}
 
     async publish(data: PriceUpdate) {
         const receivedAt = Date.now();
@@ -87,6 +90,21 @@ export class PricePublisher {
             receivedAt,
             data,
         });
+        // Settle after the first fresh mark of each UTC interval. On restart
+        // the engine deduplicates by market and boundary, even with a new ID.
+        if (this.fundingInterval) {
+            const settlementTime = data.sourceTime - (data.sourceTime % this.fundingInterval);
+            if ((this.latest.get(data.marketId) ?? 0) < settlementTime) {
+                await this.submit({
+                    version: 1,
+                    type: "funding.settle",
+                    commandId: createId(),
+                    correlationId: createId(),
+                    receivedAt,
+                    data: { marketId: data.marketId, settlementTime },
+                });
+            }
+        }
         this.latest.set(data.marketId, data.sourceTime);
         return true;
     }

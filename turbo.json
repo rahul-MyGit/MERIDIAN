@@ -15,7 +15,8 @@
         "LOG_LEVEL",
         "MERIDIAN_REDIS_PORT",
         "MERIDIAN_FEED",
-        "MERIDIAN_SIM_*"
+        "MERIDIAN_SIM_*",
+        "MERIDIAN_FUNDING_*"
       ]
     },
     "start": {
@@ -26,7 +27,8 @@
         "LOG_LEVEL",
         "MERIDIAN_REDIS_PORT",
         "MERIDIAN_FEED",
-        "MERIDIAN_SIM_*"
+        "MERIDIAN_SIM_*",
+        "MERIDIAN_FUNDING_*"
       ]
     }
   }
