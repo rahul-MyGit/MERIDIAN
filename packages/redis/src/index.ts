@@ -200,6 +200,31 @@ export class ExchangeStreams {
         }
     }
 
+    // Keep undecodable entries addressable by stream ID for quarantine.
+    async readRaw(group: string, consumer: string, pending: boolean) {
+        const result = await this.reader.xreadgroup(
+            "GROUP",
+            group,
+            consumer,
+            "COUNT",
+            50,
+            "BLOCK",
+            250,
+            "STREAMS",
+            this.output,
+            pending ? "0" : ">",
+        );
+        const raw = z
+            .array(
+                z.tuple([
+                    z.string(),
+                    z.array(z.tuple([z.string(), z.array(z.string()).nullable()])),
+                ]),
+            )
+            .nullable();
+        return raw.parse(result)?.[0]?.[1].map(([id, fields]) => ({ id, fields })) ?? [];
+    }
+
     async readEvents(group: string, consumer: string) {
         const result = await this.reader.xreadgroup(
             "GROUP",
