@@ -1,3 +1,4 @@
+import { ExchangeStreams } from "@meridian/redis";
 import { createId, adlNotice } from "@meridian/shared-types";
 import { credit, headers, limit } from "./order-fixtures";
 import { Engine } from "./src/engine";
@@ -142,3 +143,87 @@ it("conserves trader collateral and protocol balances across a taker-to-maker tr
     expect(total).toBe(3000n * scale);
     engine.reconcile();
 });
+
+it("exhausts insurance before reducing counterparty profits", () => {
+    const { engine } = withInsurance();
+    const events = update(engine, "80", 7);
+    expect(
+        events.filter((event) => event.type === "adl.executed").map((event) => event.data),
+    ).toMatchObject([
+        {
+            accountId: buyer,
+            insurance: "0.2275",
+            haircut: "9.7725",
+            netPnl: "-10",
+            remainingQuantity: "0",
+        },
+        { accountId: seller, netPnl: "10.2275", remainingQuantity: "1" },
+    ]);
+    expect(engine.feeBalances().insurance).toBe("0");
+    engine.reconcile();
+});
+
+it("closes a bankrupt long against ranked partial counterparties without book trades", () => {
+    const engine = setup();
+    const other = createId();
+    engine.apply(credit(other), 1);
+    engine.apply(limit(seller, "sell", "100", "0.6", 2), 2);
+    engine.apply(limit(other, "sell", "100", "0.4", 5), 2);
+    engine.apply(limit(buyer, "buy", "100", "1", 10), 2);
+    const events = update(engine, "80", 3);
+    expect(events.some((event) => event.type === "trade.executed")).toBe(false);
+    expect(
+        events
+            .filter((event) => event.type === "adl.executed")
+            .map((event) => event.data)
+            .filter((data) => data.role === "counterparty"),
+    ).toMatchObject([
+        { accountId: other, quantity: "0.4", netPnl: "4" },
+        { accountId: seller, quantity: "0.6", netPnl: "6" },
+    ]);
+    for (const id of [buyer, seller, other]) expect(engine.position(id, "BTCUSD")).toBeUndefined();
+    engine.reconcile();
+});
+
+function shortBankruptcy() {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100", "1", 10), 2);
+    engine.apply(limit(buyer, "buy", "100"), 2);
+    const command = {
+        ...headers(),
+        type: "price.update" as const,
+        data: { marketId: "BTCUSD" as const, markPrice: "120", indexPrice: "120", sourceTime: 3 },
+    };
+    return { engine, command };
+}
+
+it("settles a bankrupt short once with an empty fund", () => {
+    const { engine, command } = shortBankruptcy();
+    const events = engine.apply(command, 3);
+    expect(engine.apply(command, 4)).toEqual(events);
+    expect(
+        events.filter((event) => event.type === "adl.executed").map((event) => event.data),
+    ).toMatchObject([
+        { accountId: seller, insurance: "0", netPnl: "-10" },
+        { accountId: buyer, haircut: "10", netPnl: "10" },
+    ]);
+    engine.reconcile();
+});
+
+it.skipIf(!process.env.TEST_REDIS)(
+    "keeps one private ADL record per account after replay",
+    async () => {
+        const streams = new ExchangeStreams(createId());
+        const { engine, command } = shortBankruptcy();
+        try {
+            for (const now of [3, 4]) await streams.publish(command, engine.apply(command, now));
+            for (const id of [buyer, seller]) {
+                const { events } = await streams.adlHistory(id);
+                expect(events.map((event) => event.data.accountId)).toEqual([id]);
+            }
+            expect((await streams.adlHistory(createId())).events).toEqual([]);
+        } finally {
+            streams.close();
+        }
+    },
+);

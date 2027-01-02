@@ -143,6 +143,12 @@ Each attempt produces a `liquidation.updated` summary per affected position. The
 
 Forced orders pay a liquidation fee in place of a taker fee. The insurance fund receives at most the isolated margin released plus realized PnL, floored at zero for each fill. The summary reports estimated and collected fees separately. Redis persists the summary in the same event batch as the trades. `ExchangeStreams.liquidationHistory(accountId, after)` reads up to 100 stream entries per page. Follow `next` until null, including on empty pages. PostgreSQL projection is pending.
 
+### Insurance and auto-deleveraging
+
+Insurance can cover a forced fill at the mark or better. If the remaining loss at the mark exceeds both isolated margin and insurance, the engine ranks profitable opposite positions by profit relative to isolated margin. It closes equal quantities at the mark, uses available insurance first and deducts the shortfall from the counterparty’s realized profit. A pair that cannot cover its loss is skipped. Unresolved exposure stays pending.
+
+These reductions leave the last trade price unchanged. Each participant gets a separate `adl.executed` record in `ExchangeStreams.adlHistory(accountId, after)`. The private notice payload is ready for the WebSocket gateway. Live delivery is pending.
+
 ### Positions and PnL
 
 Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin but must cover its trading fee. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. A resting order that fails risk checks after a price move can block matching until the trader cancels it or conditions recover.
