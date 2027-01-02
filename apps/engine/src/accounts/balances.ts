@@ -1,6 +1,9 @@
 import { formatDecimal } from "@meridian/math";
 import type { Account } from "@meridian/types";
 
+import type { Transfer } from "@meridian/shared-types";
+import { recordId } from "../events";
+
 type Bucket = "available" | "reserved" | "positionMargin";
 type Balance = Record<Bucket, bigint>;
 interface Entry {
@@ -15,6 +18,14 @@ const empty = (): Balance => ({ available: 0n, reserved: 0n, positionMargin: 0n 
 export class BalanceManager {
     private balances = new Map<string, Balance>();
     private journal = new Map<string, readonly [Entry, Entry]>();
+
+    private pending: Transfer[] = [];
+
+    takeTransfers() {
+        const transfers = this.pending;
+        this.pending = [];
+        return transfers;
+    }
 
     read(accountId: string): Account {
         const { available, reserved, positionMargin } = this.balances.get(accountId) ?? empty();
@@ -128,6 +139,13 @@ export class BalanceManager {
         this.balances.set(debit.accountId, source);
         this.balances.set(credit.accountId, target);
         this.journal.set(key, [debit, credit]);
+        this.pending.push({
+            transactionId: key.startsWith("funding/") ? key.slice(8) : recordId(key, "ledger"),
+            key,
+            debit: { accountId: debit.accountId, bucket: debit.bucket },
+            credit: { accountId: credit.accountId, bucket: credit.bucket },
+            amount: formatDecimal(credit.amount),
+        });
         return true;
     }
 

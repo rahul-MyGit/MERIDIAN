@@ -136,6 +136,8 @@ export class ExchangeStreams {
                     ) {
                         throw new Error("Mismatched command response");
                     }
+                    // Journal transfers are private to the persistence worker.
+                    for (const event of events) delete event.journal;
                     return events;
                 }
                 await new Promise((resolve) => setTimeout(resolve, 20));

@@ -61,7 +61,31 @@ export const engineCommand = z
         },
     );
 
+const endpoint = z.strictObject({
+    accountId: z.union([
+        id,
+        z.enum([
+            "demo-treasury",
+            "funding-clearing",
+            "pnl-clearing",
+            "maker-fees",
+            "taker-fees",
+            "insurance",
+        ]),
+    ]),
+    bucket: z.enum(["available", "reserved", "positionMargin"]),
+});
+const transfer = z.strictObject({
+    transactionId: id,
+    key: z.string().min(1),
+    debit: endpoint,
+    credit: endpoint,
+    amount: positiveAmount,
+});
+export type Transfer = z.infer<typeof transfer>;
+
 const event = z.strictObject({
+    journal: z.array(transfer).optional(),
     ...metadata,
     eventId: id,
     occurredAt: timestamp,
