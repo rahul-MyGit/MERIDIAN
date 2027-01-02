@@ -80,6 +80,7 @@ export const liquidation = z.strictObject({
     estimatedFee: amount,
     collectedFee: amount,
     remainingDeficit: amount,
+    adlQuantity: amount,
     status: z.enum(["closed", "reduced", "pending"]),
     tradeIds: z.array(id),
 });

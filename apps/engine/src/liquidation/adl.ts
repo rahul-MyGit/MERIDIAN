@@ -1,3 +1,5 @@
+import { rankCandidates } from "./ranking";
+import { assess } from "../risk";
 import type { AccountManager } from "../accounts";
 import { recordId, type Change } from "../events";
 import type { MatchingEngine } from "../matching";
@@ -27,9 +29,27 @@ export class Deleveraging {
         private readonly matching: MatchingEngine,
     ) {}
 
+    run(initial: OpenPosition, mark: bigint, liquidationId: string, book: OrderBook) {
+        const changes: Change[] = [];
+        let pnl = 0n;
+        let quantity = 0n;
+        const { marketId, accountId } = initial;
+        const candidates = rankCandidates(this.positions.open(marketId), initial, mark);
+        for (const candidate of candidates) {
+            const target = this.positions.get(accountId, marketId);
+            if (!target || assess(target, mark).equity >= 0n) break;
+            const result = this.pair(target, candidate, mark, liquidationId, book);
+            if (!result) continue;
+            changes.push(...result.changes);
+            pnl += result.pnl;
+            quantity += result.quantity;
+        }
+        return { changes, pnl, quantity };
+    }
+
     // Both legs close the same quantity at the mark. Only the profitable
     // leg's realized gain can absorb the loss left after insurance.
-    pair(
+    private pair(
         target: OpenPosition,
         candidate: OpenPosition,
         mark: bigint,

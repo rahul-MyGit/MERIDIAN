@@ -102,7 +102,7 @@ it("cancels only affected orders, leaves a thin fill pending and retries at a fr
     ]);
     expect(engine.balance(buyer).reserved).toBe("100");
     expect(engine.depth("ETHUSD").bids).toHaveLength(1);
-    expect(outcomes(engine.apply(mark("89", 4), 4))).toMatchObject([
+    expect(outcomes(engine.apply(mark("90", 4), 4))).toMatchObject([
         { status: "pending", quantity: "0", estimatedFee: "0" },
     ]);
     engine.apply(limit(maker, "buy", "90", "0.8"), 5);
@@ -127,12 +127,12 @@ it("stops after a partial reduction restores maintenance in a lower tier", () =>
     engine.reconcile();
 });
 
-it("keeps uncovered losses pending without charging the wallet on a gap", () => {
+it("deleverages across a gap without charging the wallet", () => {
     const engine = setup();
     engine.apply(limit(maker, "buy", "80"), 2);
     expect(outcomes(engine.apply(mark("79", 3), 6000))).toEqual([]);
     expect(outcomes(engine.apply(mark("79", 6001), 6001))).toMatchObject([
-        { status: "pending", quantity: "0", tradeIds: [] },
+        { status: "closed", quantity: "1", adlQuantity: "1", tradeIds: [] },
     ]);
     expect(engine.balance(buyer).available).toBe("990");
     expect(engine.depth("BTCUSD").bids).toHaveLength(1);

@@ -62,7 +62,12 @@ export class Engine {
         fees = loadFeeConfig(),
     ) {
         this.matching = new MatchingEngine(this.accounts, this.positions, fees);
-        this.liquidations = new LiquidationManager(this.positions, this.matching, fees.liquidation);
+        this.liquidations = new LiquidationManager(
+            this.positions,
+            this.matching,
+            fees.liquidation,
+            this.accounts,
+        );
         this.funding = new FundingManager(this.accounts, this.positions, config);
     }
 
