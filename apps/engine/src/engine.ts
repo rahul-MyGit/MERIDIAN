@@ -46,6 +46,10 @@ export class Engine {
         return this.accounts.read(accountId);
     }
 
+    feeBalances() {
+        return this.accounts.totals();
+    }
+
     reconcile() {
         return this.accounts.reconcile(this.positions.margins());
     }

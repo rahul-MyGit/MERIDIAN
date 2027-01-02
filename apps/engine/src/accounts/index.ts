@@ -1,9 +1,26 @@
+import { formatDecimal } from "@meridian/math";
+import type { Change } from "../events";
 import { BalanceManager } from "./balances";
 import { ReservationManager } from "./reservations";
 
 export class AccountManager {
     private readonly balances = new BalanceManager();
     readonly reservations = new ReservationManager(this.balances);
+
+    totals() {
+        return {
+            maker: this.read("maker-fees").available,
+            taker: this.read("taker-fees").available,
+        };
+    }
+
+    collect(accountId: string, tradeId: string, role: "maker" | "taker", amount: bigint): Change {
+        this.balances.pay(role + "/" + tradeId, accountId, role + "-fees", amount);
+        return {
+            type: "fee.charged",
+            data: { accountId, tradeId, role, amount: formatDecimal(amount) },
+        };
+    }
 
     creditDemo(accountId: string, commandId: string, amount: bigint) {
         return this.balances.move("credit/" + commandId, accountId, "demo", "available", amount);

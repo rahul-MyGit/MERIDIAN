@@ -87,6 +87,16 @@ export class BalanceManager {
             throw new Error("Funding settlement mismatch");
     }
 
+    pay(key: string, from: string, to: string, amount: bigint) {
+        if (amount <= 0n || from === to) throw new Error("Invalid payment");
+        const posted = this.transfer(
+            key,
+            { accountId: from, bucket: "available", amount: -amount },
+            { accountId: to, bucket: "available", amount },
+        );
+        if (!posted) throw new Error("Payment mismatch");
+    }
+
     private transfer(key: string, debit: Entry, credit: Entry) {
         const previous = this.journal.get(key);
         if (previous) {
