@@ -36,7 +36,7 @@ export function maintenance(value: bigint) {
     return divide(weighted, 10000n, "ceil");
 }
 
-function assess(position: OpenPosition, mark: bigint) {
+export function assess(position: OpenPosition, mark: bigint) {
     const value = divide(mark * position.quantity, scale, "nearest");
     const pnl = position.direction === "long" ? value - position.cost : position.cost - value;
     const equity = position.margin + pnl;
@@ -46,7 +46,7 @@ function assess(position: OpenPosition, mark: bigint) {
 
 // Search the price grid for the first unsafe tick when moving against the
 // position. This uses the same bracket and rounding rules as the live check.
-function thresholds(position: OpenPosition) {
+export function thresholds(position: OpenPosition) {
     const tick = markets[position.marketId].tick;
     const long = position.direction === "long";
     const basis = long ? position.cost - position.margin : position.cost + position.margin;

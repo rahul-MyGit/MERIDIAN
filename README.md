@@ -28,7 +28,7 @@ bun run infra:up
 bun run --cwd apps/engine serve
 ```
 
-The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. The public API, trading interface, liquidations and funding are still in development.
+The engine accepts internal Redis commands for demo credits, mark prices, limit and market orders, and cancellations. Fresh marks trigger automatic paper liquidations. The public API, trading interface and funding are still in development.
 
 ### Start a price feed
 
@@ -113,13 +113,23 @@ These [paper limits](apps/engine/src/risk.ts) are provisional. Orders start at o
 
 Maintenance applies progressively to marked notional. The first $50,000 costs 0.5%, the next $200,000 costs 1% and the remainder costs 2%. For example, a $60,000 position requires $350 in maintenance margin.
 
-`Engine.risk(accountId, marketId)` reports equity, maintenance, and the first adverse price ticks at which equity reaches maintenance or zero. A position at or below maintenance can still reduce within its isolated margin. Automated liquidation is pending. Use a fresh Redis namespace when upgrading because older order decisions can differ on replay.
+`Engine.risk(accountId, marketId)` reports equity, maintenance, and the first adverse price ticks at which equity reaches maintenance or zero. A position at or below maintenance can still reduce within its isolated margin. Use a fresh Redis namespace when upgrading because older order decisions can differ on replay.
+
+### Paper liquidations
+
+On each fresh mark, the engine checks indexed long and short thresholds against exact isolated equity. It cancels all affected traders’ resting orders in that market before matching any liquidation. Orders in other markets stay open.
+
+With positive equity the first attempt targets half the position, rounded down to lots with a one-lot minimum. At zero or negative equity the target is the full position. The engine takes one resting order at a time in price-time order, rechecking maintenance after each fill. If the position remains unsafe after the first fill, the next attempt targets the remainder.
+
+Each attempt produces a `liquidation.updated` summary per affected position. The status is `closed` when flat, `reduced` when the remaining position is safe, or `pending` when execution stops while still unsafe. A thin book, a failed maker risk check or a loss beyond isolated margin can leave exposure open. The engine retries on the next fresh mark if the position is still unsafe. Insurance and automatic deleveraging are pending.
+
+The summary includes fill IDs, realized PnL, remaining size and a provisional fee estimate of 25 basis points on executed notional. The estimate does not debit the account. Redis persists the summary in the same event batch as the trades. `ExchangeStreams.liquidationHistory(accountId, after)` reads up to 100 stream entries per page. Follow `next` until null, including on empty pages. PostgreSQL projection is pending.
 
 ### Positions and PnL
 
 Each account has one net position per market. Same-side fills increase size at a weighted average entry. Opposite fills release proportional margin and settle realized PnL against an internal clearing account. An immediate close needs no new margin. Resting quantities and new exposure still require collateral up front. The engine checks a closing limit order against its limit price before it rests and rechecks balances at execution. If any fill would overdraw a balance, the engine rejects the incoming order before changing the book. A resting order that fails risk checks after a price move can block matching until the trader cancels it or conditions recover.
 
-A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Fees, funding and liquidation are pending.
+A `position.updated` event with zero quantity closes a position. A reversal emits the close followed by a new position with its own entry and realized PnL. Mark updates revalue open positions in that market without moving collateral. Fee collection and funding are pending.
 
 Use a fresh Redis environment for this engine version. Replaying older fills against saved event batches can conflict because fills now emit position events.
 

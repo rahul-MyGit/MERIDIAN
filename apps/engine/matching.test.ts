@@ -1,3 +1,4 @@
+import { headers, credit, limit } from "./order-fixtures";
 import { expect, it } from "vitest";
 import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
 import { ExchangeStreams } from "@meridian/redis";
@@ -8,38 +9,6 @@ import { EngineRunner } from "./src/runner";
 const buyer = createId();
 const seller = createId();
 const other = createId();
-
-function headers() {
-    return { version: 1, commandId: createId(), correlationId: createId(), receivedAt: 1 } as const;
-}
-
-function credit(accountId: string, amount = "1000"): EngineCommand {
-    return { ...headers(), type: "demo.credit", accountId, data: { amount } };
-}
-
-function limit(
-    accountId: string,
-    side: "buy" | "sell",
-    price: string,
-    quantity = "1",
-    leverage = 1,
-): Extract<EngineCommand, { type: "order.create" }> {
-    return {
-        ...headers(),
-        type: "order.create",
-        accountId,
-        expiresAt: 10000,
-        data: {
-            type: "limit",
-            marketId: "BTCUSD",
-            clientOrderId: createId(),
-            side,
-            price,
-            quantity,
-            leverage,
-        },
-    };
-}
 
 function market(
     accountId: string,

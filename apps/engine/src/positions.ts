@@ -1,3 +1,4 @@
+import { LiquidationIndex } from "./liquidation/indexing";
 import { divide, formatDecimal, notional } from "@meridian/math";
 import { position, type MarketId, type Order, type Position } from "@meridian/types";
 import type { Change } from "./events";
@@ -103,6 +104,7 @@ export function planPosition(
 }
 
 export class PositionManager {
+    readonly liquidationIndex = new LiquidationIndex();
     private readonly markets = new Map<MarketId, Map<string, OpenPosition>>();
 
     get(accountId: string, marketId: MarketId) {
@@ -120,6 +122,7 @@ export class PositionManager {
             positions = new Map();
             this.markets.set(marketId, positions);
         }
+        this.liquidationIndex.replace(positions.get(accountId), next);
         if (next) positions.set(accountId, next);
         else positions.delete(accountId);
     }
