@@ -60,7 +60,7 @@ export class AccountManager {
         this.balances.postFunding(transactionId, accountId, delta);
     }
 
-    reconcile(margins?: Map<string, bigint>) {
-        return this.balances.reconcile(this.reservations.totals(), margins);
+    reconcile(margins?: Map<string, bigint>, expectedClearing?: bigint) {
+        return this.balances.reconcile(this.reservations.totals(), margins, expectedClearing);
     }
 }

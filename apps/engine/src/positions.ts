@@ -139,13 +139,19 @@ export class PositionManager {
         return updates;
     }
 
-    margins() {
+    collateral() {
+        let clearing = 0n;
         const totals = new Map<string, bigint>();
         for (const positions of this.markets.values()) {
-            for (const { accountId, margin } of positions.values()) {
+            let net = 0n;
+            for (const { accountId, margin, direction, quantity, cost } of positions.values()) {
+                const sign = direction === "long" ? 1n : -1n;
+                net += sign * quantity;
+                clearing -= sign * cost;
                 totals.set(accountId, (totals.get(accountId) ?? 0n) + margin);
             }
+            if (net !== 0n) throw new Error("Unbalanced market exposure");
         }
-        return totals;
+        return { margins: totals, clearing };
     }
 }

@@ -124,3 +124,21 @@ it("builds a private notice for each affected trader only", () => {
         expect(adlNotice(event, event.data.accountId === buyer ? seller : buyer)).toBeUndefined();
     }
 });
+
+it("conserves trader collateral and protocol balances across a taker-to-maker transition", () => {
+    const engine = setup();
+    const third = createId();
+    engine.apply(credit(third), 1);
+    engine.apply(limit(seller, "sell", "100"), 2);
+    engine.apply(limit(buyer, "buy", "100", "2"), 3);
+    engine.apply(limit(third, "sell", "100"), 4);
+    expect(engine.feeBalances()).toEqual({ maker: "0.04", taker: "0.1", insurance: "0" });
+    let total = 0n;
+    for (const id of [buyer, seller, third]) {
+        const { available, reserved, positionMargin } = engine.balance(id);
+        total += parseDecimal(available) + parseDecimal(reserved) + parseDecimal(positionMargin);
+    }
+    for (const amount of Object.values(engine.feeBalances())) total += parseDecimal(amount);
+    expect(total).toBe(3000n * scale);
+    engine.reconcile();
+});

@@ -52,7 +52,8 @@ export class Engine {
     }
 
     reconcile() {
-        return this.accounts.reconcile(this.positions.margins());
+        const { margins, clearing } = this.positions.collateral();
+        return this.accounts.reconcile(margins, clearing);
     }
 
     private readonly funding: FundingManager;

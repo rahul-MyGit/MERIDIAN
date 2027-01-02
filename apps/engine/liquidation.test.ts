@@ -1,10 +1,9 @@
-import { noFees } from "./order-fixtures";
 import { expect, it } from "vitest";
 import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
 import { ExchangeStreams } from "@meridian/redis";
 import { Engine } from "./src/engine";
 import { EngineRunner } from "./src/runner";
-import { headers, credit, limit } from "./order-fixtures";
+import { headers, credit, limit, noFees } from "./order-fixtures";
 
 const buyer = createId();
 const seller = createId();
