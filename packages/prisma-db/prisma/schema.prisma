@@ -164,6 +164,7 @@ model MarginReservation {
 }
 
 model LedgerTransaction {
+  insurance InsuranceMovement?
   id             String           @id @default(uuid()) @db.Uuid
   entryCount     Int              @default(2)
   idempotencyKey String           @unique
@@ -253,4 +254,15 @@ model ProcessedEvent {
 
   @@id([consumer, eventId])
   @@unique([consumer, sequence])
+}
+
+model InsuranceMovement {
+  transactionId String @id @db.Uuid
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  executionId String @db.Uuid
+  accountId String @db.Uuid
+  amount Decimal @db.Decimal(82,18)
+  occurredAt DateTime @db.Timestamptz(3)
+
+  @@index([accountId, occurredAt])
 }
