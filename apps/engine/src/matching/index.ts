@@ -1,3 +1,4 @@
+import { fee, type FeeSchedule } from "../fees";
 import { margin, SettlementPlan } from "./settlement";
 import type { PositionManager } from "../positions";
 import { formatDecimal, parseDecimal, scale } from "@meridian/math";
@@ -50,6 +51,7 @@ export class MatchingEngine {
     constructor(
         private readonly accounts: AccountManager,
         private readonly positions: PositionManager,
+        private readonly fees: FeeSchedule,
     ) {}
 
     create(command: Create, now: number, book: OrderBook, price?: Price): Change[] {
@@ -100,7 +102,7 @@ export class MatchingEngine {
             return reject("INVALID_REQUEST", "Execution notional exceeds limit");
 
         const orderId = recordId(commandId, "order");
-        const settlement = new SettlementPlan(this.positions, marketId, mark);
+        const settlement = new SettlementPlan(this.positions, marketId, mark, this.fees);
         const taker = { accountId, orderId, leverage, side: data.side };
         const matches = [];
         let hold: bigint;
@@ -131,6 +133,7 @@ export class MatchingEngine {
             if (error instanceof RangeError) return reject("INVALID_REQUEST", error.message);
             throw error;
         }
+        if (plan.rest) hold += fee(plan.remaining * reference, this.fees.maker);
         if (settlement.violation) return reject("INSUFFICIENT_MARGIN", settlement.violation);
         const holds = this.accounts.reservations;
         if (

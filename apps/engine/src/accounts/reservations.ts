@@ -57,6 +57,13 @@ export class ReservationManager {
         return true;
     }
 
+    releaseFee(orderId: string, tradeId: string, amount: bigint) {
+        const hold = this.requireHold(orderId);
+        if (amount <= 0n || amount > hold.remaining) throw new Error("Invalid maker fee");
+        this.move(hold, "fee/" + orderId + "/" + tradeId, "available", amount);
+        if (!hold.remaining) hold.status = "consumed";
+    }
+
     release(orderId: string) {
         const hold = this.requireHold(orderId);
         if (!hold.remaining) return false;

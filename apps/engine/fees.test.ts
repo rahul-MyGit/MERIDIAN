@@ -11,3 +11,44 @@ it("validates basis points and rounds up at ledger precision", () => {
     expect(fee(100n * scale * scale, 2)).toBe(parseDecimal("0.02"));
     expect(fee(1n, 1)).toBe(1n);
 });
+
+import { createId } from "@meridian/shared-types";
+import { credit, headers, limit } from "./order-fixtures";
+import { Engine } from "./src/engine";
+
+const buyer = createId(),
+    seller = createId();
+function setup() {
+    const engine = new Engine(true, undefined, loadFeeConfig({}));
+    for (const id of [buyer, seller]) engine.apply(credit(id), 1);
+    engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: "100", indexPrice: "100", sourceTime: 1 },
+        },
+        1,
+    );
+    return engine;
+}
+
+it("reserves maker fees, charges fills and refunds the cancelled remainder", () => {
+    const engine = setup();
+    const last = engine.apply(limit(seller, "sell", "100", "2"), 2).at(-1);
+    if (last?.type !== "order.updated") throw new Error("Missing order");
+    expect(engine.balance(seller).reserved).toBe("200.04");
+    engine.apply(limit(buyer, "buy", "100"), 3);
+    expect(engine.feeBalances().maker).toBe("0.02");
+    expect(engine.balance(seller).reserved).toBe("100.02");
+    engine.apply(
+        {
+            ...headers(),
+            type: "order.cancel",
+            accountId: seller,
+            data: { orderId: last.data.orderId, marketId: "BTCUSD" },
+        },
+        4,
+    );
+    expect(engine.balance(seller).available).toBe("899.98");
+    engine.reconcile();
+});

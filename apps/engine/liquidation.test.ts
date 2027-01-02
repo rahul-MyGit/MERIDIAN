@@ -1,3 +1,4 @@
+import { noFees } from "./order-fixtures";
 import { expect, it } from "vitest";
 import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
 import { ExchangeStreams } from "@meridian/redis";
@@ -29,7 +30,7 @@ function opening() {
 }
 
 function setup() {
-    const engine = new Engine(true);
+    const engine = new Engine(true, undefined, noFees);
     for (const command of opening()) engine.apply(command, 1);
     return engine;
 }
@@ -110,7 +111,7 @@ it("cancels only affected orders, leaves a thin fill pending and retries at a fr
 });
 
 it("stops after a partial reduction restores maintenance in a lower tier", () => {
-    const engine = new Engine(true);
+    const engine = new Engine(true, undefined, noFees);
     for (const id of [buyer, seller, maker]) engine.apply(credit(id, "200000"), 1);
     engine.apply(mark("1000", 1), 1);
     engine.apply(limit(seller, "sell", "1000", "100", 10), 2);

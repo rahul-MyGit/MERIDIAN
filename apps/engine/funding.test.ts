@@ -1,3 +1,4 @@
+import { noFees } from "./order-fixtures";
 import { expect, it } from "vitest";
 import { createId, type EngineCommand, type EngineEvent } from "@meridian/shared-types";
 import { ExchangeStreams } from "@meridian/redis";
@@ -33,7 +34,7 @@ function orders(mark: string) {
 }
 
 function setup(mark: string, capBps = 75) {
-    const engine = new Engine(true, { ...config, capBps });
+    const engine = new Engine(true, { ...config, capBps }, noFees);
     for (const command of orders(mark)) engine.apply(command, 1);
     return engine;
 }
@@ -148,7 +149,7 @@ it.skipIf(!process.env.TEST_REDIS)("retains one account-scoped payment after rep
     const commands = [...orders("101"), sample(4000, "100"), settle()];
     try {
         for (let attempt = 0; attempt < 2; attempt++) {
-            const engine = new Engine(true, config);
+            const engine = new Engine(true, config, noFees);
             for (const command of commands)
                 await streams.publish(command, engine.apply(command, 4000));
         }

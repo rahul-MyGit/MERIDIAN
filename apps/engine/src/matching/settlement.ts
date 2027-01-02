@@ -1,3 +1,4 @@
+import { fee, type FeeSchedule } from "../fees";
 import { checkFill } from "../risk";
 import { divide, scale } from "@meridian/math";
 import type { MarketId, Order } from "@meridian/types";
@@ -36,10 +37,12 @@ export class SettlementPlan {
         private readonly positions: PositionManager,
         private readonly marketId: MarketId,
         private readonly mark: bigint,
+        private readonly fees: FeeSchedule,
     ) {}
 
     fill(party: Party, price: bigint, quantity: bigint, makerCost?: bigint) {
         const { accountId, orderId, side, leverage } = party;
+        const makerFee = makerCost === undefined ? 0n : fee(price * quantity, this.fees.maker);
         const prior = this.projected.get(accountId);
         const current = prior ? prior.next : this.positions.get(accountId, this.marketId);
         const closed = closingQuantity(current, side, quantity);
@@ -69,6 +72,7 @@ export class SettlementPlan {
         return {
             accountId,
             orderId,
+            makerFee,
             cost,
             consumed,
             released,
@@ -120,6 +124,11 @@ export class SettlementPlan {
         if (consumed) accounts.reservations.consume(orderId, tradeId, consumed);
         accounts.settle(accountId, tradeId, released, pnl);
         this.positions.apply(accountId, this.marketId, next);
-        return updates.map((data) => ({ type: "position.updated", data }));
+        const changes: Change[] = updates.map((data) => ({ type: "position.updated", data }));
+        if (fill.makerFee) {
+            accounts.reservations.releaseFee(orderId, tradeId, fill.makerFee);
+            changes.push(accounts.collect(accountId, tradeId, "maker", fill.makerFee));
+        }
+        return changes;
     }
 }
