@@ -172,6 +172,16 @@ export class ExchangeStreams {
         };
     }
 
+    async adlHistory(accountId: string, after = "0-0") {
+        const { events, next } = await this.history(after);
+        return {
+            events: events
+                .filter((event) => event.type === "adl.executed")
+                .filter((event) => event.data.accountId === accountId),
+            next,
+        };
+    }
+
     async fundingHistory(accountId: string, after = "0-0") {
         const { events, next } = await this.history(after);
         return {

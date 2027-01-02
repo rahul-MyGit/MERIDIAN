@@ -1,3 +1,4 @@
+import { formatDecimal } from "@meridian/math";
 import { rankCandidates } from "./ranking";
 import { assess } from "../risk";
 import type { AccountManager } from "../accounts";
@@ -40,7 +41,7 @@ export class Deleveraging {
             if (!target || assess(target, mark).equity >= 0n) break;
             const result = this.pair(target, candidate, mark, liquidationId, book);
             if (!result) continue;
-            changes.push(...result.changes);
+            for (const change of result.changes) changes.push(change);
             pnl += result.pnl;
             quantity += result.quantity;
         }
@@ -81,9 +82,25 @@ export class Deleveraging {
         ] as const) {
             this.accounts.settle(party.accountId, id, leg.released, pnl);
             this.positions.apply(party.accountId, marketId, leg.next);
+            changes.push({
+                type: "adl.executed",
+                data: {
+                    executionId: id,
+                    marketId,
+                    accountId: party.accountId,
+                    role: party === target ? "bankrupt" : "counterparty",
+                    quantity: formatDecimal(quantity),
+                    markPrice: formatDecimal(mark),
+                    realizedPnl: formatDecimal(leg.pnl),
+                    netPnl: formatDecimal(pnl),
+                    insurance: formatDecimal(covered),
+                    haircut: formatDecimal(haircut),
+                    remainingQuantity: formatDecimal(leg.next?.quantity ?? 0n),
+                },
+            });
             for (const data of leg.updates) changes.push({ type: "position.updated", data });
             changes.push({ type: "balance.updated", data: this.accounts.read(party.accountId) });
         }
-        return { id, quantity, covered, haircut, changes, pnl: loss.pnl };
+        return { quantity, changes, pnl: loss.pnl };
     }
 }
