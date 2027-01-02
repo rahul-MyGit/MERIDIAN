@@ -247,6 +247,7 @@ model EngineSnapshot {
 }
 
 model ProcessedEvent {
+  payload Json?
   consumer    String
   eventId     String   @db.Uuid
   sequence    BigInt
