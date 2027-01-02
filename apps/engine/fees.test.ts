@@ -1,3 +1,7 @@
+import { createId, adlNotice } from "@meridian/shared-types";
+import { credit, headers, limit } from "./order-fixtures";
+import { Engine } from "./src/engine";
+
 import { expect, it } from "vitest";
 import { loadFeeConfig } from "@meridian/config";
 import { scale, parseDecimal } from "@meridian/math";
@@ -12,12 +16,9 @@ it("validates basis points and rounds up at ledger precision", () => {
     expect(fee(1n, 1)).toBe(1n);
 });
 
-import { createId } from "@meridian/shared-types";
-import { credit, headers, limit } from "./order-fixtures";
-import { Engine } from "./src/engine";
+const buyer = createId();
+const seller = createId();
 
-const buyer = createId(),
-    seller = createId();
 function setup() {
     const engine = new Engine(true, undefined, loadFeeConfig({}));
     for (const id of [buyer, seller]) engine.apply(credit(id), 1);
@@ -107,4 +108,19 @@ it("pays an eligible liquidation shortfall from collected fees", () => {
     expect(engine.position(buyer, "BTCUSD")).toBeUndefined();
     expect(engine.feeBalances().insurance).toBe("0.1275");
     engine.reconcile();
+});
+
+it("builds a private notice for each affected trader only", () => {
+    const engine = setup();
+    engine.apply(limit(seller, "sell", "100"), 2);
+    engine.apply(limit(buyer, "buy", "100", "1", 10), 2);
+    const events = update(engine, "80", 3);
+    const notices = events.filter((event) => event.type === "adl.executed");
+    expect(notices).toHaveLength(2);
+    for (const event of notices) {
+        const notice = adlNotice(event, event.data.accountId);
+        expect(notice).toMatchObject({ channel: "adl", data: { quantity: "1", haircut: "10" } });
+        expect(notice?.data).not.toHaveProperty("accountId");
+        expect(adlNotice(event, event.data.accountId === buyer ? seller : buyer)).toBeUndefined();
+    }
 });
