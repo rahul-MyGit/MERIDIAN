@@ -215,6 +215,7 @@ model FundingPayment {
 }
 
 model Liquidation {
+  summary Json?
   id            String            @id @db.Uuid
   positionId    String            @db.Uuid
   marketId      String
@@ -222,8 +223,8 @@ model Liquidation {
   markPrice     Decimal           @db.Decimal(82, 18)
   quantity      Decimal           @db.Decimal(82, 18)
   realizedPnl   Decimal           @db.Decimal(82, 18)
-  transactionId String            @db.Uuid
-  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  transactionId String?            @db.Uuid
+  transaction   LedgerTransaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
   occurredAt    DateTime          @db.Timestamptz(3)
 
   @@index([marketId, occurredAt])
