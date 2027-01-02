@@ -67,3 +67,44 @@ it("checks taker fees before mutating the book and charges retries once", () => 
     expect(engine.balance(buyer).available).toBe("499.5");
     engine.reconcile();
 });
+
+function update(engine: Engine, price: string, now: number) {
+    return engine.apply(
+        {
+            ...headers(),
+            type: "price.update",
+            data: { marketId: "BTCUSD", markPrice: price, indexPrice: price, sourceTime: now },
+        },
+        now,
+    );
+}
+
+function withInsurance() {
+    const engine = setup();
+    const maker = createId();
+    engine.apply(credit(maker), 1);
+    engine.apply(limit(seller, "sell", "100"), 2);
+    engine.apply(limit(buyer, "buy", "100", "1", 10), 2);
+    engine.apply(limit(maker, "buy", "91"), 2);
+    update(engine, "90.4", 3);
+    expect(engine.feeBalances().insurance).toBe("0.2275");
+    update(engine, "100", 4);
+    engine.apply(limit(seller, "sell", "100"), 5);
+    engine.apply(limit(buyer, "buy", "100", "1", 10), 5);
+    return { engine, maker };
+}
+
+it("pays an eligible liquidation shortfall from collected fees", () => {
+    const { engine, maker } = withInsurance();
+    const available = engine.balance(buyer).available;
+    engine.apply(limit(maker, "buy", "89.9"), 6);
+    const events = update(engine, "89.9", 7);
+    expect(events.find((event) => event.type === "insurance.paid")?.data).toMatchObject({
+        accountId: buyer,
+        amount: "0.1",
+    });
+    expect(engine.balance(buyer).available).toBe(available);
+    expect(engine.position(buyer, "BTCUSD")).toBeUndefined();
+    expect(engine.feeBalances().insurance).toBe("0.1275");
+    engine.reconcile();
+});

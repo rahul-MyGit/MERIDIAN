@@ -1,4 +1,5 @@
-import { formatDecimal } from "@meridian/math";
+import type { MarketId } from "@meridian/types";
+import { formatDecimal, parseDecimal } from "@meridian/math";
 import type { Change } from "../events";
 import { BalanceManager } from "./balances";
 import { ReservationManager } from "./reservations";
@@ -17,6 +18,18 @@ export class AccountManager {
 
     insure(accountId: string, tradeId: string, amount: bigint) {
         this.balances.pay("premium/" + tradeId, accountId, "insurance", amount);
+    }
+
+    insuranceAvailable() {
+        return parseDecimal(this.read("insurance").available);
+    }
+
+    cover(accountId: string, marketId: MarketId, executionId: string, amount: bigint): Change {
+        this.balances.pay("coverage/" + executionId, "insurance", "pnl-clearing", amount);
+        return {
+            type: "insurance.paid",
+            data: { accountId, marketId, executionId, amount: formatDecimal(amount) },
+        };
     }
 
     collect(accountId: string, tradeId: string, role: "maker" | "taker", amount: bigint): Change {

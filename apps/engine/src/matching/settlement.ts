@@ -1,3 +1,4 @@
+import { deficit } from "../liquidation/deficit";
 import { fee, type FeeSchedule } from "../fees";
 import { checkFill } from "../risk";
 import { divide, scale, formatDecimal } from "@meridian/math";
@@ -29,6 +30,7 @@ type Settlement = ReturnType<SettlementPlan["fill"]>;
 // changes so a later loss cannot leave the first fills committed.
 export class SettlementPlan {
     violation: string | undefined;
+    private coverage = 0n;
     private readonly projected = new Map<string, Projection>();
     private readonly steps: { accountId: string; availableChange: bigint; pnl: bigint }[] = [];
     private readonly costs = new Map<string, bigint>();
@@ -66,27 +68,36 @@ export class SettlementPlan {
         const proceeds = result.released + result.pnl;
         const estimate = forced ? fee(price * quantity, this.fees.liquidation) : 0n;
         const liquidationFee = proceeds <= 0n ? 0n : estimate < proceeds ? estimate : proceeds;
-        this.violation ??= checkFill(current, result.next, this.mark, result.released, result.pnl);
+        // Only a forced reduction at the mark or better may spend insurance.
+        const eligible =
+            forced &&
+            closed === quantity &&
+            (side === "sell" ? price >= this.mark : price <= this.mark);
+        const coverage = eligible ? deficit(result.released, result.pnl) : 0n;
+        this.coverage += coverage;
+        const net = result.pnl + coverage;
+        this.violation ??= checkFill(current, result.next, this.mark, result.released, net);
         const released = result.released + consumed - opening;
         this.costs.set(orderId, cost);
         const projection = {
             next: result.next,
             availableChange:
-                (prior?.availableChange ?? 0n) + released + result.pnl - takerFee - liquidationFee,
-            pnl: (prior?.pnl ?? 0n) + result.pnl,
+                (prior?.availableChange ?? 0n) + released + net - takerFee - liquidationFee,
+            pnl: (prior?.pnl ?? 0n) + net,
         };
         this.projected.set(accountId, projection);
         this.steps.push({ accountId, ...projection });
         return {
             accountId,
             orderId,
+            coverage,
             liquidationFee,
             makerFee,
             takerFee,
             cost,
             consumed,
             released,
-            pnl: result.pnl,
+            pnl: net,
             next: result.next,
             updates: result.updates,
         };
@@ -121,6 +132,7 @@ export class SettlementPlan {
     }
 
     canSettle(accounts: AccountManager, takerId: string, hold: bigint) {
+        if (this.coverage && this.coverage > accounts.insuranceAvailable()) return false;
         for (const state of this.steps) {
             const id = state.accountId;
             const reserved = id === takerId ? hold : 0n;
@@ -135,6 +147,8 @@ export class SettlementPlan {
         accounts.settle(accountId, tradeId, released, pnl);
         this.positions.apply(accountId, this.marketId, next);
         const changes: Change[] = updates.map((data) => ({ type: "position.updated", data }));
+        if (fill.coverage)
+            changes.push(accounts.cover(accountId, this.marketId, tradeId, fill.coverage));
         if (fill.liquidationFee) {
             accounts.insure(accountId, tradeId, fill.liquidationFee);
             changes.push({

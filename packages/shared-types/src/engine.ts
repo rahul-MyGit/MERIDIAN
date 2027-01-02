@@ -86,6 +86,10 @@ export const liquidation = z.strictObject({
 
 export const engineEvent = z.discriminatedUnion("type", [
     event.extend({
+        type: z.literal("insurance.paid"),
+        data: z.strictObject({ accountId: id, marketId, executionId: id, amount: positiveAmount }),
+    }),
+    event.extend({
         type: z.literal("fee.charged"),
         data: z.strictObject({
             accountId: id,
