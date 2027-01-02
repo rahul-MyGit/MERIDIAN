@@ -136,6 +136,8 @@ export class ExchangeStreams {
                     ) {
                         throw new Error("Mismatched command response");
                     }
+                    // Journal transfers are private to the persistence worker.
+                    for (const event of events) delete event.journal;
                     return events;
                 }
                 await new Promise((resolve) => setTimeout(resolve, 20));
@@ -198,6 +200,31 @@ export class ExchangeStreams {
         } catch (error) {
             if (!(error instanceof Error && error.message.startsWith("BUSYGROUP"))) throw error;
         }
+    }
+
+    // Keep undecodable entries addressable by stream ID for quarantine.
+    async readRaw(group: string, consumer: string, pending: boolean) {
+        const result = await this.reader.xreadgroup(
+            "GROUP",
+            group,
+            consumer,
+            "COUNT",
+            50,
+            "BLOCK",
+            250,
+            "STREAMS",
+            this.output,
+            pending ? "0" : ">",
+        );
+        const raw = z
+            .array(
+                z.tuple([
+                    z.string(),
+                    z.array(z.tuple([z.string(), z.array(z.string()).nullable()])),
+                ]),
+            )
+            .nullable();
+        return raw.parse(result)?.[0]?.[1].map(([id, fields]) => ({ id, fields })) ?? [];
     }
 
     async readEvents(group: string, consumer: string) {

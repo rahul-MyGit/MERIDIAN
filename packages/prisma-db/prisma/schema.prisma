@@ -37,6 +37,7 @@ enum ReservationStatus {
 }
 
 enum AccountKind {
+  paper
   trader
   insurance
   treasury
@@ -163,11 +164,12 @@ model MarginReservation {
 }
 
 model LedgerTransaction {
-  id             String           @id @default(uuid()) @db.Uuid
-  entryCount     Int              @default(2)
-  idempotencyKey String           @unique
+  insurance      InsuranceMovement?
+  id             String             @id @default(uuid()) @db.Uuid
+  entryCount     Int                @default(2)
+  idempotencyKey String             @unique
   reason         String
-  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
   entries        LedgerEntry[]
   payments       FundingPayment[]
   liquidations   Liquidation[]
@@ -214,16 +216,17 @@ model FundingPayment {
 }
 
 model Liquidation {
-  id            String            @id @db.Uuid
-  positionId    String            @db.Uuid
+  summary       Json?
+  id            String             @id @db.Uuid
+  positionId    String             @db.Uuid
   marketId      String
-  position      Position          @relation(fields: [positionId, marketId], references: [id, marketId], onDelete: Restrict)
-  markPrice     Decimal           @db.Decimal(82, 18)
-  quantity      Decimal           @db.Decimal(82, 18)
-  realizedPnl   Decimal           @db.Decimal(82, 18)
-  transactionId String            @db.Uuid
-  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
-  occurredAt    DateTime          @db.Timestamptz(3)
+  position      Position           @relation(fields: [positionId, marketId], references: [id, marketId], onDelete: Restrict)
+  markPrice     Decimal            @db.Decimal(82, 18)
+  quantity      Decimal            @db.Decimal(82, 18)
+  realizedPnl   Decimal            @db.Decimal(82, 18)
+  transactionId String?            @db.Uuid
+  transaction   LedgerTransaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  occurredAt    DateTime           @db.Timestamptz(3)
 
   @@index([marketId, occurredAt])
   @@index([positionId, occurredAt])
@@ -244,6 +247,7 @@ model EngineSnapshot {
 }
 
 model ProcessedEvent {
+  payload     Json?
   consumer    String
   eventId     String   @db.Uuid
   sequence    BigInt
@@ -251,4 +255,25 @@ model ProcessedEvent {
 
   @@id([consumer, eventId])
   @@unique([consumer, sequence])
+}
+
+model InsuranceMovement {
+  transactionId String            @id @db.Uuid
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  executionId   String            @db.Uuid
+  accountId     String            @db.Uuid
+  amount        Decimal           @db.Decimal(82, 18)
+  occurredAt    DateTime          @db.Timestamptz(3)
+
+  @@index([accountId, occurredAt])
+}
+
+model QuarantinedEvent {
+  consumer  String
+  streamId  String
+  raw       String
+  reason    String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([consumer, streamId])
 }

@@ -103,9 +103,12 @@ export class Engine {
                 changes.push(this.ticker(marketId));
             }
         }
+        // Attach postings once, without shifting event IDs or sequence numbers.
+        const journal = this.accounts.takeTransfers();
         const events = changes.map((change, index) =>
             engineEvent.parse({
                 ...change,
+                ...(index === 0 && journal.length ? { journal } : {}),
                 version: 1,
                 commandId: command.commandId,
                 correlationId: command.correlationId,

@@ -8,6 +8,10 @@ export class AccountManager {
     private readonly balances = new BalanceManager();
     readonly reservations = new ReservationManager(this.balances);
 
+    takeTransfers() {
+        return this.balances.takeTransfers();
+    }
+
     totals() {
         return {
             insurance: this.read("insurance").available,

@@ -123,7 +123,7 @@ The engine time-weights `(mark − index) / index` using source timestamps, then
 
 The engine settles each market and boundary once. It records missed windows, incomplete price coverage and gaps over five seconds without backcharging. If a payer lacks isolated margin or a credit would exceed the balance limit, the entire market interval is skipped. Payment totals balance before any transfer. The engine checks liquidation risk again after applying payments.
 
-Redis stores `funding.settled`, `funding.skipped` and signed `funding.payment` events. Read account payments with `ExchangeStreams.fundingHistory(accountId, after)` and follow the cursor until null. PostgreSQL projection is pending.
+Redis stores `funding.settled`, `funding.skipped` and signed `funding.payment` events. Read account payments with `ExchangeStreams.fundingHistory(accountId, after)` and follow the cursor until null. The database worker also records settlements and payments in PostgreSQL.
 
 ### Fees and collateral
 
@@ -141,7 +141,7 @@ With positive equity the first attempt targets half the position, rounded down t
 
 Each attempt produces a `liquidation.updated` summary per affected position. The status is `closed` when flat, `reduced` when the remaining position is safe, or `pending` when execution stops while still unsafe. A thin book, a failed maker risk check or a loss beyond isolated margin can leave exposure open. The engine retries on the next fresh mark if the position is still unsafe. A deficit left after book execution can trigger auto-deleveraging.
 
-Forced orders pay a liquidation fee in place of a taker fee. The insurance fund receives at most the isolated margin released plus realized PnL, floored at zero for each fill. The summary reports estimated and collected fees separately. Redis persists the summary in the same event batch as the trades. `ExchangeStreams.liquidationHistory(accountId, after)` reads up to 100 stream entries per page. Follow `next` until null, including on empty pages. PostgreSQL projection is pending.
+Forced orders pay a liquidation fee in place of a taker fee. The insurance fund receives at most the isolated margin released plus realized PnL, floored at zero for each fill. The summary reports estimated and collected fees separately. Redis persists the summary in the same event batch as the trades. `ExchangeStreams.liquidationHistory(accountId, after)` reads up to 100 stream entries per page. Follow `next` until null, including on empty pages. The database worker records every attempt, including pending attempts with no fills.
 
 ### Insurance and auto-deleveraging
 
@@ -167,6 +167,29 @@ Use a fresh Redis environment for this engine version. Replaying older fills aga
 Start Redis with `bun run infra:up`, then run `bun run --cwd apps/engine serve`. Run one engine per environment. Send SIGUSR2 for the applied stream cursor and counters, SIGTERM or SIGINT for a graceful stop.
 
 The engine processes one input at a time, remembers its first processing timestamp in Redis and publishes a deterministic event batch before advancing. It replays from the beginning on restart. Keep the full input, timestamps and retry records together. Until versioned snapshots exist, use an isolated environment for incompatible behavior changes. A failed publish or conflicting replay stops the process. Investigate before restarting.
+
+### Persist engine events
+
+After starting the local services, run one database worker in a separate terminal. Give each engine environment its own PostgreSQL database and Redis stream history.
+
+```sh
+bun run db:generate
+bun run --cwd apps/db-poller serve
+```
+
+**Upgrading an existing paper environment** — Older balance events omit the ledger transfers needed for reconciliation. Start with a fresh Redis namespace and a matching empty, migrated database. Preserve old streams separately. Replaying old commands against their existing output keys can produce conflicting retries.
+
+The worker drains pending deliveries before reading new ones. It groups up to 500 events per transaction and keeps each command together, even if a single command exceeds that target. Orders, fills, reservations, balances, positions, journal entries, funding, liquidations and insurance movements commit with their event receipts. Redis acknowledgements follow the commit. Replaying the same delivery leaves balances unchanged.
+
+Malformed records go to `QuarantinedEvent` before acknowledgement. A sequence gap or conflicting replay stops the worker so later events cannot overwrite incomplete state. Inspect the quarantined stream ID and recover the missing history before resuming. Transient failures retry up to five times.
+
+Run the read-only reconciliation report while the worker is running or after shutdown.
+
+```sh
+bun run --cwd apps/db-poller reconcile
+```
+
+The report gives the last committed sequence, mismatched accounts, unbalanced markets, ledger net, insurance difference and quarantine count. It exits with a nonzero status if any check fails. Compare the sequence with the engine to check for lag.
 
 ### Redis streams
 

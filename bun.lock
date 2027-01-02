@@ -37,6 +37,13 @@
     },
     "apps/db-poller": {
       "name": "@meridian/db-poller",
+      "dependencies": {
+        "@meridian/config": "workspace:*",
+        "@meridian/db": "workspace:*",
+        "@meridian/prisma-db": "workspace:*",
+        "@meridian/redis": "workspace:*",
+        "@meridian/shared-types": "workspace:*",
+      },
     },
     "apps/engine": {
       "name": "@meridian/engine",
