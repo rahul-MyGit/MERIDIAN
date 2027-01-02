@@ -1,3 +1,4 @@
+import { retry } from "./retry";
 import type { ExchangeStreams } from "@meridian/redis";
 
 export const group = "postgres";
@@ -9,10 +10,12 @@ export async function consume(
     signal: AbortSignal,
     persist: (rows: RecordBatch) => Promise<void>,
 ) {
-    await streams.createGroup(group);
+    await retry(() => streams.createGroup(group), signal);
     while (!signal.aborted) {
-        const pending = await streams.readRaw(group, "writer", true);
-        const rows = pending.length ? pending : await streams.readRaw(group, "writer", false);
-        if (rows.length) await persist(rows);
+        await retry(async () => {
+            const pending = await streams.readRaw(group, "writer", true);
+            const rows = pending.length ? pending : await streams.readRaw(group, "writer", false);
+            if (rows.length) await persist(rows);
+        }, signal);
     }
 }
