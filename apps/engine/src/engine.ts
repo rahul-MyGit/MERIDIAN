@@ -1,3 +1,5 @@
+import { FundingManager } from "./funding";
+import type { loadFundingConfig } from "@meridian/config";
 import { LiquidationManager } from "./liquidation";
 import { PositionManager } from "./positions";
 import { MatchingEngine } from "./matching";
@@ -48,7 +50,13 @@ export class Engine {
         return this.accounts.reconcile(this.positions.margins());
     }
 
-    constructor(private readonly allowDemoCredits = false) {}
+    private readonly funding: FundingManager;
+    constructor(
+        private readonly allowDemoCredits = false,
+        config?: ReturnType<typeof loadFundingConfig>,
+    ) {
+        this.funding = new FundingManager(this.accounts, this.positions, config);
+    }
 
     private prices = new Map<MarketId, PriceUpdate>();
     private readonly trades = new Map<MarketId, { price: string; executedAt: number }>();
@@ -149,12 +157,13 @@ export class Engine {
                     if (!(error instanceof RangeError)) throw error;
                     return reject("INVALID_REQUEST", "Unsupported price or PnL precision");
                 }
+                this.funding.sample(price);
                 this.prices.set(price.marketId, price);
                 return [
                     { type: "price.updated", data: price },
                     this.ticker(price.marketId),
                     ...updates,
-                    ...this.liquidations.run(command, this.books.get(price.marketId)!, now),
+                    ...this.liquidations.run(command, price, this.books.get(price.marketId)!, now),
                 ];
             }
             case "order.create": {
@@ -168,8 +177,22 @@ export class Engine {
             }
             case "order.cancel":
                 return this.matching.cancel(command, this.books.get(command.data.marketId)!);
-            case "funding.settle":
-                return reject("ENGINE_UNAVAILABLE", "Funding is disabled");
+            case "funding.settle": {
+                const price = this.prices.get(command.data.marketId);
+                const changes = this.funding.settle(command, now, price);
+                if (price && changes.some((change) => change.type === "funding.payment")) {
+                    return [
+                        ...changes,
+                        ...this.liquidations.run(
+                            command,
+                            price,
+                            this.books.get(price.marketId)!,
+                            now,
+                        ),
+                    ];
+                }
+                return changes;
+            }
         }
     }
 }

@@ -69,6 +69,24 @@ export class BalanceManager {
         if (!this.transfer("pnl/" + key, debit, credit)) throw new Error("Settlement mismatch");
     }
 
+    postFunding(transactionId: string, accountId: string, delta: bigint) {
+        if (!delta) return;
+        const pool = "funding-clearing";
+        const amount = delta > 0n ? delta : -delta;
+        const debit: Entry = {
+            accountId: delta > 0n ? pool : accountId,
+            bucket: "positionMargin",
+            amount: -amount,
+        };
+        const credit: Entry = {
+            accountId: delta > 0n ? accountId : pool,
+            bucket: "positionMargin",
+            amount,
+        };
+        if (!this.transfer("funding/" + transactionId, debit, credit))
+            throw new Error("Funding settlement mismatch");
+    }
+
     private transfer(key: string, debit: Entry, credit: Entry) {
         const previous = this.journal.get(key);
         if (previous) {

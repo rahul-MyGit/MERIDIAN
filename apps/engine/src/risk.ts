@@ -53,8 +53,9 @@ export function thresholds(position: OpenPosition) {
     const bankruptcy =
         basis <= 0n ? 0n : divide(basis * scale, position.quantity * tick, long ? "floor" : "ceil");
     let low = 0n;
+    // Funding can reduce margin enough for a long to be unsafe even at entry.
     let high = long
-        ? divide(position.cost * scale, position.quantity * tick, "ceil") + 1n
+        ? divide(2n * position.cost * scale, position.quantity * tick, "ceil") + 1n
         : bankruptcy + 1n;
     while (low + 1n < high) {
         const mid = (low + high) / 2n;

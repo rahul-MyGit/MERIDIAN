@@ -93,6 +93,35 @@ export const engineEvent = z.discriminatedUnion("type", [
             quantity: amount,
         }),
     }),
+    event.extend({
+        type: z.literal("funding.settled"),
+        data: z.strictObject({
+            marketId,
+            settlementTime: timestamp,
+            rate: signedAmount,
+            markPrice: positiveAmount,
+            total: amount,
+        }),
+    }),
+    event.extend({
+        type: z.literal("funding.payment"),
+        data: z.strictObject({
+            marketId,
+            settlementTime: timestamp,
+            accountId: id,
+            amount: signedAmount,
+            transactionId: id,
+        }),
+    }),
+    event.extend({
+        type: z.literal("funding.skipped"),
+        data: z.strictObject({
+            marketId,
+            settlementTime: timestamp,
+            intervals: z.int().positive(),
+            reason: z.enum(["missed", "incomplete", "collateral"]),
+        }),
+    }),
     event.extend({ type: z.literal("liquidation.updated"), data: liquidation }),
     event.extend({ type: z.literal("ticker.updated"), data: ticker }),
     event.extend({ type: z.literal("price.updated"), data: priceUpdate }),

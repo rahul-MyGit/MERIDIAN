@@ -111,6 +111,10 @@ export class PositionManager {
         return this.markets.get(marketId)?.get(accountId);
     }
 
+    open(marketId: MarketId) {
+        return Array.from(this.markets.get(marketId)?.values() ?? []);
+    }
+
     read(accountId: string, marketId: MarketId, mark?: bigint) {
         const state = this.get(accountId, marketId);
         return state && snapshot(state, mark);
