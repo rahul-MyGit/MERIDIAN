@@ -9,9 +9,14 @@ export class AccountManager {
 
     totals() {
         return {
+            insurance: this.read("insurance").available,
             maker: this.read("maker-fees").available,
             taker: this.read("taker-fees").available,
         };
+    }
+
+    insure(accountId: string, tradeId: string, amount: bigint) {
+        this.balances.pay("premium/" + tradeId, accountId, "insurance", amount);
     }
 
     collect(accountId: string, tradeId: string, role: "maker" | "taker", amount: bigint): Change {
