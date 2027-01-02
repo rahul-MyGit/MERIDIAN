@@ -37,6 +37,7 @@ enum ReservationStatus {
 }
 
 enum AccountKind {
+  paper
   trader
   insurance
   treasury
